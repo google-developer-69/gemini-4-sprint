@@ -203,3 +203,230 @@ module against the stubs, steps it for at least 2,000 frames at `dt = 1/60` with
 and asserts real behaviour with `node:assert` (not just "did not throw"). Run it with
 `node tests/<your-module>.test.mjs` from the `tidebreak` folder and include the output in your
 report. Do not open a browser and do not start a server: the coordinator does the browser pass.
+
+---
+
+# Version 2: realism pass, animals, character customisation
+
+The person playing asked for: a more realistic person, a more realistic island with better trees
+and plants, a few animals, a realistic-looking jump, and character customisation (male or female,
+hairstyles, dressing styles). Everything above still holds unless this section changes it.
+
+## Look, version 2 (replaces "low-poly, flat-shaded" for the world, the person and animals)
+
+Stylised-natural, still fully generated in code with no asset files and no network:
+- Organic things (bodies, terrain, foliage, animals, rocks) use smooth shading and rounded forms
+  with enough segments that silhouettes are not faceted. `MeshStandardMaterial` is fine.
+- Procedural textures drawn on a canvas at start-up are allowed (grain, bark, leaf, sand, cloth
+  weave), but must be guarded so the module still runs in Node: when `document` is undefined,
+  skip the texture and fall back to plain colour.
+- Sentries, loot and the interface keep their current look; they are machines and markers.
+- Budget: still 60 fps on an integrated GPU. Whole game under roughly 220 draw calls and
+  450k triangles. One shadow-casting light, owned by the world.
+- The renderer uses `NoToneMapping` and sRGB output. The coordinator adds no lights: the world
+  must light the scene so that surfaces facing away from the low sun are still clearly readable
+  (version 1 was too dark there).
+
+## character.js (new) and player.js — owner: CHARACTER
+
+`createCharacter(look) -> character`, a parametric human built from `LOOKS` in config.js.
+
+| Member | Meaning |
+|---|---|
+| `group` | `THREE.Group`, feet at its origin, facing -Z, about `CFG.PLAYER.HEIGHT` tall. Not added to any scene by the factory. |
+| `look` | The normalised look in use. |
+| `setLook(look)` | Rebuilds meshes for a new look (used live by the customise screen). Accepts partial or invalid looks via `normaliseLook`. |
+| `update(dt, pose)` | Animates. `pose` may be omitted or `{}`, which means a relaxed idle (used for the preview). player.js passes whatever fields it needs; that shape is the owner's to define and document. |
+| `setCarry(weight01)` | Backpack size, 0..1. |
+| `dispose()` | Frees geometries, materials and textures. |
+
+`createPlayer({ scene, camera, world, input, bus, look })` now builds its body with
+`createCharacter(look)`; `look` is optional. Everything else in the player contract is unchanged,
+and the existing player tests must still pass.
+
+## animals.js (new) — owner: ANIMALS
+
+`createAnimals({ scene, world, rng, bus }) -> animals`
+
+| Member | Meaning |
+|---|---|
+| `update(dt, player, t01)` | Behaviour and animation. `player` has `position`, `noise`, `crouching` (it may be a stand-in far out at sea). |
+| `counts` | `{ kind: number }` of living animals per kind. |
+| `dispose()` | |
+
+Cosmetic only: animals never block the player, never alert sentries, never touch score. Emits
+`animal-startle { kind, x, z }` once when an animal or group is first frightened.
+
+## world.js — owner: WORLD (version 2)
+
+Same API. `lootSpots`, `patrolRoutes`, `spawn`, `extraction`, the dock line and the guarantee that
+the pontoon stays reachable must not change in meaning, and every existing world test must still
+pass. New optional member: `habitats = { shore: [{x, z}], meadow: [{x, z}], perches: [{x, y, z}] }`
+with at least 8 shore points (beach, dry at the start), 8 meadow points (upper plateau, never
+floods, clear of obstacles) and 6 perches (tops of dock piles, rocks or ruins) for animals to use.
+
+## ui.js, ui.css, audio.js — owner: INTERFACE (version 2)
+
+- `showTitle({ best, onStart, onCustomize })`: adds a secondary **Customise** button.
+- `showCustomize({ look, onChange, onDone })`: a panel for choosing every key of `LOOKS`
+  (body, skin, hair, hair colour, outfit, outfit colour) plus **Randomise** and **Done**.
+  Call `onChange(look)` with the full look on every change, and `onDone(look)` on Done (Escape
+  also finishes). The coordinator renders the live 3D character behind the panel: on wide
+  screens the panel takes the left side (at most 420 px) and the character stands in the free
+  area to the right; on narrow screens the panel is a bottom sheet no taller than 52% of the
+  window and the character stands above it. The panel must not cover that free area.
+- audio: new one-shots `gulls`, `flutter`, `hooves`, `scuttle`, `splashSmall`, and a soft
+  evening insect layer in `setAmbient` that grows as `tide` passes 0.5.
+
+---
+
+# Version 3: a gun, difficulty levels, settings, stash trips
+
+The person playing asked for: a gun to shoot the robots; a settings screen including mouse
+sensitivity; four difficulty levels (fewer robots, slower tide, aim assist and unlimited ammo on
+the easiest; more and much stronger robots, no aim assist, scarce ammo that must be collected and
+reloaded on the hardest); and on the hardest levels robots that keep being replaced so the island
+is never clear, **never appearing in front of the player**. They also said the game was too hard
+to win and they could not collect all the crates. Everything above still holds unless changed here.
+
+All numbers are in config.js: `WEAPON`, `DIFFICULTIES` (each module receives the chosen entry as
+`difficulty`), `RESPAWN`, `SETTINGS` and `normaliseSettings`. Read them before you start. Where a
+`difficulty` field overrides a `CFG` value (sentry count, damage, speed, carry slow), use the
+difficulty field. When `difficulty` is omitted, use `difficultyById()` (normal).
+
+## Frame order, version 3 (run.js)
+
+```
+world.update(dt, t01)                       // t01 = elapsed / difficulty.runSeconds
+player.update(dt)
+weapon.update(dt)                           // fires, reloads, calls enemies.hear / enemies.hit
+enemies.update(dt, player, t01)
+loot.update(dt, player, input, t01)
+animals.update(dt, player, t01)
+run: pickups (ammo, health), EMP, drowning, win and lose checks
+```
+
+## input.js, player.js, character.js, weapon.js (new) — owner: GUNPLAY
+
+input.js additions: `fire` (held: left mouse or the touch FIRE button), `firePressed`, `aim`
+(held right mouse; when the `aimToggle` option is on, a press toggles it), `reloadPressed` (R),
+and `setOptions({ sensitivity, invertY, aimToggle })` applied live. `sensitivity` multiplies both
+mouse and touch look speed. Touch gets FIRE, AIM and RELOAD buttons (at least 56 px).
+
+player.js additions:
+
+| Member | Meaning |
+|---|---|
+| `camYaw`, `camPitch` | Camera angles (already present as extras; now contract). |
+| `aimOrigin`, `aimDir` | `THREE.Vector3`s: where a shot starts (the camera position) and its unit direction through the crosshair. |
+| `aiming` | True while aiming: tighter over-the-shoulder camera, field of view easing to `WEAPON.AIM_FOV`, movement times `AIM_MOVE_FACTOR`, body turned to face `camYaw`. Written by weapon.js. |
+| `lookScale` | 0..1 multiplier on look input for this frame (aim-assist friction). Written by weapon.js; defaults to 1. |
+| `addRecoil(pitch, yaw)` | Camera kick that recovers smoothly. |
+| `nudgeAim(dyaw, dpitch)` | Small aim-assist pull added to the camera angles. |
+| `heal(amount)` | Raises hp up to the maximum, emits `heal { amount }`. |
+| `setOptions({ fov, shake })` | Base field of view and whether camera shake and kick are shown. |
+| `setFiring()` | Called on each shot: body faces `camYaw`, `noise` jumps to 1 briefly. |
+
+character.js: a pulse pistol in the right hand (holstered pose when not in use is fine), an aim
+pose that points the gun where the camera looks, a recoil kick per shot and a reload animation.
+
+`createWeapon({ scene, camera, world, player, enemies, input, bus, difficulty }) -> weapon`
+
+| Member | Meaning |
+|---|---|
+| `update(dt)` | Aim, fire, reload, aim assist, tracers. No-op when the player is dead or swimming. |
+| `mag`, `reserve` | Rounds loaded and in reserve. With `difficulty.infiniteAmmo` the magazine never empties, `reserve` is `Infinity` and no reload is ever needed. |
+| `reloading` | 0 when not reloading, else progress 0..1. Reload starts on R or automatically when firing an empty magazine with reserve left; it takes `RELOAD_SECONDS` and is cancelled by nothing. |
+| `spread` | Current spread in radians (for the crosshair). |
+| `onTarget` | True when the crosshair is over a live sentry within range. |
+| `addAmmo(rounds)` | Adds to the reserve. |
+| `dispose()` | |
+
+A shot is a hitscan ray from `player.aimOrigin` along `player.aimDir` plus spread, stopped by
+terrain and obstacles (`world.lineOfSight`). Test it against `enemies.targets()`; an eye hit does
+`DAMAGE * WEAK_MULT`. Each shot calls `enemies.hear(x, z, SHOT_HEAR_RANGE)`. Aim assist scales
+with `difficulty.aimAssist` (0 = none): bullet magnetism bends a near miss onto the target within
+`ASSIST_CONE * aimAssist`, and friction slows look speed toward `1 - ASSIST_FRICTION * aimAssist`
+while the crosshair is on a target. Show a tracer, a muzzle flash and an impact spark. Emits
+`shot { x, z }`, `shot-hit { weak, killed, x, y, z }`, `shot-miss`, `dry` (trigger on an empty gun
+with no reserve), `reload-start`, `reload-done`.
+
+## enemies.js — owner: ENEMIES (version 3)
+
+`createEnemies({ scene, world, rng, bus, difficulty })`. Existing behaviour stays. New:
+
+| Member | Meaning |
+|---|---|
+| `targets()` | Live, hittable sentries: `Array<{ id, position: Vector3 (body centre), radius, eye: Vector3, eyeRadius, heavy }>`. Reuse the array between calls. |
+| `hit(id, damage, info) -> { killed, hp }` | `info = { weak, fromX, fromZ }`. A hit sentry knows where the shot came from and chases. |
+| `hear(x, z, radius)` | Sentries within `radius` become suspicious of that point. |
+| `aliveCount` | Sentries that are not destroyed or shorted. |
+| `kills` | Sentries destroyed by the player this run. |
+| `list` entries gain `hp`, `maxHp`, `heavy`, `id`; new state `'destroyed'`. |
+
+- Counts and stats come from `difficulty`: `sentries`, of which `heavies` are a visibly larger,
+  armoured variant with twice the hit points and 1.5 times the damage but 0.8 times the speed;
+  `sentryHp`, `sentryDamage`, `sentrySpeed` (multiplies patrol and chase speed), `detectFactor`
+  (multiplies `DETECT_SECONDS`). With `ranged`, a chasing sentry with line of sight beyond zap
+  range fires a slow, visible, dodgeable bolt every few seconds.
+- Destruction: a satisfying break-up (flash, debris, falling husk), emits
+  `sentry-destroyed { x, y, z, heavy, id }` once. A small health bar appears above a damaged sentry.
+- **Replacement:** while `aliveCount < difficulty.minAlive`, a new sentry arrives every
+  `respawnSeconds`. It must appear on dry ground on a patrol route, at least
+  `RESPAWN.MIN_DISTANCE` from the player, and **never where the player can see it**: either
+  outside the cone of `RESPAWN.VIEW_HALF_ANGLE` around `player.camYaw`, or with
+  `world.lineOfSight` from the player's eye to the spot blocked. If no spot qualifies, wait and
+  retry; never relax the rule. Arrivals drop in with a brief effect and emit
+  `sentry-respawn { x, z }`. Sentries lost to the tide are replaced on the same terms.
+- `settings.cones` is passed by the coordinator through `setOptions({ cones })`: hide or show the
+  ground vision cones.
+
+## loot.js — owner: LOOT (version 3)
+
+`createLoot({ scene, world, rng, bus, difficulty })`. Existing behaviour stays. New:
+
+- **Stash trips**, so every crate can be collected: inside the extraction zone while carrying
+  anything, the prompt is `Hold E: Stash <value> on the boat` and a 1 second hold moves everything
+  carried into `stashed = { count, value }`, clears `carried` and the weight, and emits
+  `stash { value, count }`. With nothing carried the prompt is `Hold E: Leave with <stashed value>`
+  (or a sensible line when that is zero) and the existing `HOLD_SECONDS` hold extracts.
+  `extract-done` reports the stashed totals. Stashed crates are visible stacked in the boat.
+- **Pickups**: `difficulty.ammoBoxes` ammo boxes and `difficulty.medkits` medkits placed by the
+  seeded rng on dry, walkable ground spread around the island (use `world.habitats.meadow` and
+  ground near patrol routes; never in an obstacle, on the dock or under the starting sea), plus
+  drops: on `sentry-destroyed`, with probability `difficulty.dropChance`, drop ammo (or a medkit
+  one time in four) where it fell. Walking over a pickup collects it automatically and emits
+  `ammo-pickup { rounds, x, z }` (12 rounds a box, 6 a drop) or `med-pickup { hp, x, z }` (35).
+  The coordinator applies the effect. Ammo is not spawned or dropped when
+  `difficulty.infiniteAmmo`. Pickups lost under the tide just disappear. Distinct, readable shapes.
+- `carrySlow`: write `player.carryWeight` as before; the player module scales it.
+- `markers`: `Array<{ x, z, kind: 'crate' | 'ammo' | 'med', tier }>` of everything still
+  collectable, reused between frames, for the interface.
+
+## ui.js, ui.css, audio.js — owner: INTERFACE (version 3)
+
+- `showTitle({ best, difficulty, onStart, onCustomize, onSettings, onDifficulty })`: a difficulty
+  picker built from `DIFFICULTIES` (label and blurb, the chosen one unmistakable) that calls
+  `onDifficulty(id)`; `best` is the best score for the chosen difficulty; a **Settings** button;
+  the controls list gains fire, aim and reload.
+- `showSettings({ settings, onChange, onDone })`: built from `SETTINGS` at run time (sliders with
+  their current value shown, switches, option groups), with **Reset to defaults** and **Done**.
+  `onChange(settings)` on every change with the full normalised object. Reachable from the title
+  and from pause: `showPause({ onResume, onRestart, onSettings, onQuit })`.
+- HUD `view` additions: `mag`, `reserve` (may be `Infinity`: show the infinity sign), `reloading`,
+  `spread`, `aiming`, `onTarget`, `sentries` (alive), `kills`, `stashed`, `difficultyLabel`,
+  `markers: Array<{ bearing, distance, kind, tier }>` (empty when the difficulty hides them).
+  Show: an ammo counter with a reload ring and a clear "press R" cue when the magazine is empty;
+  a crosshair whose gap follows `spread`, tightens when aiming and tints when `onTarget`; sentries
+  alive and kills; stashed value beside carried value; markers as small icons on a compass strip
+  across the top.
+- `hitmarker(kind)`: `'hit' | 'weak' | 'kill'` crosshair feedback.
+- `showResult({ ..., kills, stashed, difficultyLabel, scoreMult, score })`: show the breakdown.
+- audio: `setVolume(0..1)`; one-shots `shot`, `dry`, `reloadStart`, `reloadDone`, `hit`,
+  `hitWeak`, `destroy`, `respawn`, `ammo`, `heal`, `stash`, `bolt`.
+
+## Coordinator
+
+Difficulty and settings storage, applying settings (field of view, volume, quality, cones,
+sensitivity), run.js orchestration, score: `(stashed value + kills * 50) * scoreMult`, where a run
+that ends without extracting keeps `difficulty.missedBoatKeeps` of the stashed value.

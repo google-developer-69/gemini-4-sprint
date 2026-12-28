@@ -31,6 +31,7 @@ check('an idle run ends when the clock does, with nothing banked', () => {
   const run = createRun({ scene, camera: stubCamera(), input: stubInput(), seed: 11 });
   assert.equal(run.world.lootSpots.length, run.loot.total.count);
   assert.ok(run.enemies.list.length >= 1);
+  assert.ok(Object.values(run.animals.counts).reduce((a, b) => a + b, 0) >= 10, 'the island has no animals');
   let frames = 0;
   while (!run.outcome && frames < (CFG.RUN_SECONDS + 5) * 60) { run.step(DT); frames += 1; }
   assert.ok(run.outcome, 'the run never ended');
@@ -94,6 +95,17 @@ check('an EMP spends a charge and stuns nearby sentries', () => {
   assert.ok(emp && emp.count >= 1, 'the EMP stunned nobody');
   assert.equal(run.enemies.list[0].state, 'stunned');
   run.dispose();
+});
+
+check('the chosen look reaches the player, and animals never change the outcome', () => {
+  const look = { body: 'male', skin: 'umber', hair: 'mohawk', hairColor: 'teal', outfit: 'diver', outfitColor: 'reef' };
+  const scene = new THREE.Scene();
+  const run = createRun({ scene, camera: stubCamera(), input: stubInput(), seed: 11, look });
+  for (let i = 0; i < 600; i += 1) run.step(DT);
+  assert.equal(run.outcome, null);
+  assert.equal(run.loot.carried.value, 0);
+  run.dispose();
+  assert.equal(countObjects(scene), 0, 'dispose left objects in the scene');
 });
 
 check('the same seed builds the same island', () => {

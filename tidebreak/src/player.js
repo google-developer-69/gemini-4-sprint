@@ -1,8 +1,9 @@
-// The player: movement, collision, third-person camera and a procedural low-poly character.
+// The player: movement, collision, third-person camera, and the pose that drives its character.
 // Runs headless (no window or document) so the merge test can step it in Node.
 import * as THREE from 'three';
-import { CFG, PALETTE } from './config.js';
-import { clamp, lerp, damp, smoothstep, angleDelta, resolveCircles } from './util.js';
+import { CFG } from './config.js';
+import { clamp, lerp, damp, angleDelta, resolveCircles } from './util.js';
+import { createCharacter, strideLength } from './character.js';
 
 const P = CFG.PLAYER;
 
@@ -12,6 +13,7 @@ const ACCEL = 55, FRICTION = 45;          // m/s^2 on the ground: snappy starts 
 const AIR_ACCEL = 14, AIR_DRAG = 2;
 const SWIM_ACCEL = 10, SWIM_DRAG = 6;
 const COYOTE = 0.12, JUMP_BUFFER = 0.13;  // seconds
+const JUMP_WINDUP = 0.06;                 // anticipation crouch before the feet leave the ground
 const SUBSTEP = 0.2;                      // metres per collision step, so nothing tunnels
 const PROBE = P.RADIUS;                   // baseline for slope measurement
 const STEP_UP = 0.6;                      // tallest ledge a single step may climb
@@ -21,7 +23,6 @@ const FLOAT_DEPTH = 1.05;                 // feet sit this far under the surface
 const SLIDE_SPEED = 7, SLIDE_ACCEL = 22;
 const EXHAUST_RECOVER = 0.25, REGEN_DELAY = 0.6;
 const WADE_SLOW = 0.3;
-const STRIDE = { walk: 1.45, sprint: 2.0, crouch: 1.05, swim: 2.2 };
 const TURN_RATE = 14;
 
 const CAM_DIST = 4.4, CAM_SHOULDER = 0.65, CAM_RISE = 0.15;
@@ -29,88 +30,9 @@ const PITCH_MIN = -1.2, PITCH_MAX = 0.55, PITCH_START = -0.22;
 const CAM_CLEAR = 0.35, CAM_MIN_FRAC = 0.12, FOV_KICK = 8;
 const EYE_STAND = 1.55, EYE_CROUCH = 1.15, EYE_SWIM = 1.3;
 
-const THIGH = 0.43, SHIN = 0.44, HIP_STAND = 0.86;
-
-function buildCharacter() {
-  const geos = [], mats = [];
-  const material = (color) => {
-    const m = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.85, metalness: 0 });
-    mats.push(m);
-    return m;
-  };
-  const track = (g) => { geos.push(g); return g; };
-  const box = (w, h, d) => track(new THREE.BoxGeometry(w, h, d));
-  const mesh = (geo, mat, parent, x = 0, y = 0, z = 0) => {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    parent.add(m);
-    return m;
-  };
-  const group = (parent, x = 0, y = 0, z = 0) => {
-    const g = new THREE.Group();
-    g.position.set(x, y, z);
-    parent.add(g);
-    return g;
-  };
-
-  const light = material(PALETTE.player);
-  const accent = material(PALETTE.playerAccent);
-
-  // Built facing -Z (yaw 0). root sits at the feet, rig at the hips.
-  const root = new THREE.Group();
-  const rig = group(root, 0, HIP_STAND, 0);
-  const torso = group(rig);
-  const chest = mesh(box(0.46, 0.58, 0.26), light, torso, 0, 0.32, 0);
-  mesh(box(0.48, 0.1, 0.28), accent, torso, 0, 0.05, 0);
-  const head = group(torso, 0, 0.64, 0);
-  mesh(box(0.3, 0.3, 0.3), light, head, 0, 0.17, 0);
-  mesh(box(0.32, 0.07, 0.32), accent, head, 0, 0.24, 0);
-
-  // Backpack: geometry is shifted so scaling grows it backwards and upwards from the back.
-  const pack = group(torso, 0, 0.14, 0.13);
-  const packGeo = box(0.36, 0.42, 0.2);
-  packGeo.translate(0, 0.21, 0.1);
-  const packBody = mesh(packGeo, accent, pack);
-  const rollGeo = track(new THREE.CylinderGeometry(0.09, 0.09, 0.42, 6));
-  rollGeo.rotateZ(Math.PI / 2);
-  const roll = mesh(rollGeo, light, pack, 0, 0.5, 0.12);
-  const pouchGeo = box(0.22, 0.2, 0.12);
-  const pouch = mesh(pouchGeo, light, pack, 0, 0.14, 0.26);
-
-  const upperArmGeo = box(0.12, 0.3, 0.12), foreArmGeo = box(0.11, 0.28, 0.11), handGeo = box(0.13, 0.1, 0.13);
-  const thighGeo = box(0.17, THIGH, 0.18), shinGeo = box(0.15, 0.36, 0.16), bootGeo = box(0.17, 0.1, 0.26);
-
-  const makeArm = (side) => {
-    const shoulder = group(torso, side * 0.3, 0.55, 0);
-    mesh(upperArmGeo, light, shoulder, 0, -0.15, 0);
-    const elbow = group(shoulder, 0, -0.3, 0);
-    mesh(foreArmGeo, light, elbow, 0, -0.14, 0);
-    mesh(handGeo, accent, elbow, 0, -0.31, 0);
-    return { shoulder, elbow };
-  };
-  const makeLeg = (side) => {
-    const hip = group(rig, side * 0.12, 0, 0);
-    mesh(thighGeo, accent, hip, 0, -THIGH / 2, 0);
-    const knee = group(hip, 0, -THIGH, 0);
-    mesh(shinGeo, accent, knee, 0, -0.18, 0);
-    mesh(bootGeo, light, knee, 0, -0.39, -0.04);
-    return { hip, knee };
-  };
-
-  return {
-    root, rig, torso, chest, head, pack, packBody, roll, pouch,
-    armL: makeArm(-1), armR: makeArm(1), legL: makeLeg(-1), legR: makeLeg(1),
-    dispose() {
-      for (const g of geos) g.dispose();
-      for (const m of mats) m.dispose();
-    }
-  };
-}
-
-export function createPlayer({ scene, camera, world, input, bus }) {
-  const model = buildCharacter();
-  scene.add(model.root);
+export function createPlayer({ scene, camera, world, input, bus, look }) {
+  const character = createCharacter(look);
+  scene.add(character.group);
 
   const H = (x, z) => world.heightAt(x, z);
   const emit = (name, data) => { if (bus) bus.emit(name, data); };
@@ -132,19 +54,20 @@ export function createPlayer({ scene, camera, world, input, bus }) {
     camYaw: spawn.yaw || 0,
     camPitch: PITCH_START,
     sprinting: false,
+    character,
+    setLook(next) { character.setLook(next); },
     update, damage, dispose
   };
 
   // Movement state
-  let coyote = 0, jumpBuffer = 0, exhausted = false, regenDelay = 0;
+  let coyote = 0, jumpBuffer = 0, windup = 0, exhausted = false, regenDelay = 0;
   let strideAcc = 0, stepOffset = 0, sliding = false;
   let inWater = (world.seaLevel - position.y) > 0.4 && player.waterDepth > 0.4;
   const grad = { x: 0, z: 0 };
 
   // Animation state
-  let time = 0, phase = 0, flinch = 0, flinchSide = 1, yawRate = 0;
-  let moveB = 0, sprintB = 0, crouchB = 0, airB = 0, swimB = 0, swimMoveB = 0, deadB = 0;
-  let lean = 0, hipY = HIP_STAND, packW = 0;
+  let time = 0, phase = 0, flinch = 0, flinchSide = 1, yawRate = 0, packW = 0;
+  const pose = {};
 
   // Camera state
   const baseFov = camera.fov;
@@ -291,11 +214,19 @@ export function createPlayer({ scene, camera, world, input, bus }) {
     coyote = player.grounded && !sliding ? COYOTE : coyote - dt;
     jumpBuffer = alive && input.jumpPressed ? JUMP_BUFFER : jumpBuffer - dt;
     let jumped = false;
-    if (jumpBuffer > 0 && coyote > 0 && alive && !player.swimming) {
+    const launch = () => {
       velocity.y = P.JUMP * (1 - 0.12 * carry);
       player.grounded = false;
-      coyote = 0; jumpBuffer = 0; jumped = true;
+      coyote = 0; windup = 0; jumped = true;
       emit('jump', { x: position.x, z: position.z });
+    };
+    if (windup > 0) {
+      // Committed: a short crouch, then the push-off. Water or death cancels it.
+      if (!alive || player.swimming) windup = 0;
+      else { windup -= dt; if (windup < dt * 0.5) launch(); }
+    } else if (jumpBuffer > 0 && coyote > 0 && alive && !player.swimming) {
+      jumpBuffer = 0;
+      if (player.grounded && !sliding) windup = JUMP_WINDUP; else launch();
     }
 
     // --- horizontal move with collision ---
@@ -380,8 +311,7 @@ export function createPlayer({ scene, camera, world, input, bus }) {
     // --- footsteps and strokes, paced by distance ---
     const hSpeed = Math.hypot(velocity.x, velocity.z);
     const walkEff = P.WALK * carryMul, sprintEff = P.SPRINT * carryMul;
-    const stride = player.swimming ? STRIDE.swim : player.crouching ? STRIDE.crouch
-      : hSpeed > walkEff * 1.15 ? STRIDE.sprint : STRIDE.walk;
+    const stride = strideLength(hSpeed, player.swimming ? 'swim' : player.crouching ? 'crouch' : 'ground');
     if (player.grounded || player.swimming) {
       strideAcc += moved;
       phase += (moved / stride) * Math.PI;
@@ -417,96 +347,30 @@ export function createPlayer({ scene, camera, world, input, bus }) {
     stepOffset *= 1 - damp(14, dt);
     if (flinch > 0) flinch = Math.max(0, flinch - dt);
 
-    animate(dt, hSpeed, walkEff, sprintEff, carry, alive);
+    animate(dt, hSpeed, walkEff, sprintEff, carry, alive, stride);
     updateCamera(dt, sprintEff, walkEff, hSpeed);
   }
 
-  function animate(dt, hSpeed, walkEff, sprintEff, carry, alive) {
-    const k = damp(12, dt);
-    const afloat = player.swimming;
-    const airborne = !player.grounded && !afloat;
-    moveB = lerp(moveB, afloat ? 0 : clamp(hSpeed / (walkEff * 0.85), 0, 1), k);
-    sprintB = lerp(sprintB, afloat ? 0 : clamp((hSpeed - walkEff) / Math.max(0.01, sprintEff - walkEff), 0, 1), k);
-    crouchB = lerp(crouchB, player.crouching ? 1 : 0, k);
-    airB = lerp(airB, airborne ? 1 : 0, damp(16, dt));
-    swimB = lerp(swimB, afloat ? 1 : 0, damp(7, dt));
-    swimMoveB = lerp(swimMoveB, afloat ? clamp(hSpeed / (P.SWIM * 0.6), 0, 1) : 0, damp(6, dt));
-    deadB = lerp(deadB, alive ? 0 : 1, damp(8, dt));
+  function animate(dt, hSpeed, walkEff, sprintEff, carry, alive, stride) {
     packW = lerp(packW, carry, damp(6, dt));
-    lean = lerp(lean, clamp(yawRate * 0.05, -0.28, 0.28) * clamp(hSpeed / P.WALK, 0, 1), damp(9, dt));
-
-    const s = Math.sin(phase), c = Math.cos(phase);
-    const amp = lerp(0.55, 0.95, sprintB) * moveB * lerp(1, 0.6, crouchB);
-    const fallB = clamp(-velocity.y / 8, 0, 1);
-    const breath = Math.sin(time * 2.2);
-    const f = flinch / 0.3;
-
-    // Ground locomotion
-    let thighL = s * amp, thighR = -s * amp;
-    let kneeL = -amp * 1.3 * Math.max(0, c) - 0.08 * moveB, kneeR = -amp * 1.3 * Math.max(0, -c) - 0.08 * moveB;
-    let armL = -s * amp * 0.8, armR = s * amp * 0.8;
-    let elbow = 0.12 + 0.25 * moveB + 1.0 * sprintB;
-    let torsoLean = -(0.05 * moveB + 0.2 * sprintB + 0.16 * packW);
-    let spread = 0.06 + 0.02 * breath * (1 - moveB);
-
-    // Crouch
-    thighL += 0.95 * crouchB; thighR += 0.95 * crouchB;
-    kneeL -= 1.5 * crouchB; kneeR -= 1.5 * crouchB;
-    torsoLean -= 0.42 * crouchB;
-    armL += 0.3 * crouchB; armR += 0.3 * crouchB;
-    elbow += 0.55 * crouchB;
-
-    // Planted feet set the hip height, which gives the walk its bob and the crouch its drop.
-    const extL = THIGH * Math.cos(thighL) + SHIN * Math.cos(thighL + kneeL);
-    const extR = THIGH * Math.cos(thighR) + SHIN * Math.cos(thighR + kneeR);
-    let hipTarget = clamp(Math.max(extL, extR), 0.3, HIP_STAND + 0.01);
-
-    // Jump and fall
-    thighL = lerp(thighL, 0.75, airB); thighR = lerp(thighR, -0.15, airB);
-    kneeL = lerp(kneeL, -1.1, airB); kneeR = lerp(kneeR, -0.45, airB);
-    armL = lerp(armL, -0.3 + 0.5 * fallB, airB); armR = lerp(armR, -0.3 + 0.5 * fallB, airB);
-    spread += airB * (0.45 + 0.8 * fallB);
-
-    // Swim: prone crawl when moving, upright treading when still
-    const flutter = Math.sin(phase * 2) * 0.35;
-    const tread = Math.sin(time * 3.2);
-    thighL = lerp(thighL, lerp(0.25 * tread, flutter, swimMoveB), swimB);
-    thighR = lerp(thighR, lerp(-0.25 * tread, -flutter, swimMoveB), swimB);
-    kneeL = lerp(kneeL, -0.35, swimB); kneeR = lerp(kneeR, -0.35, swimB);
-    armL = lerp(armL, lerp(0.5, 2.6 + 0.8 * s, swimMoveB), swimB);
-    armR = lerp(armR, lerp(0.5, 2.6 - 0.8 * s, swimMoveB), swimB);
-    spread = lerp(spread, lerp(0.9 + 0.3 * tread, 0.15, swimMoveB), swimB);
-    elbow = lerp(elbow, 0.3, swimB);
-    torsoLean = lerp(torsoLean, 0, swimB);
-    const prone = -(0.3 + 0.95 * swimMoveB) * swimB;
-
-    hipTarget = lerp(hipTarget, HIP_STAND, Math.max(airB, swimB));
-    hipTarget = lerp(hipTarget, 0.22, deadB * (1 - swimB));
-    hipY = lerp(hipY, hipTarget, damp(22, dt));
-
-    const m = model;
-    m.root.position.set(position.x, position.y + stepOffset, position.z);
-    m.root.rotation.y = player.yaw;
-    m.rig.position.y = hipY;
-    m.rig.rotation.x = prone + 1.45 * deadB;
-    m.rig.rotation.z = lean;
-    m.torso.rotation.x = torsoLean + 0.35 * f;
-    m.torso.rotation.y = 0.4 * f * flinchSide + s * amp * 0.12;
-    m.chest.scale.y = 1 + 0.02 * breath * (1 - moveB);
-    m.head.rotation.x = -torsoLean * 0.7 + 0.85 * swimMoveB * swimB - 0.25 * f;
-    m.legL.hip.rotation.x = thighL; m.legR.hip.rotation.x = thighR;
-    m.legL.knee.rotation.x = kneeL; m.legR.knee.rotation.x = kneeR;
-    m.armL.shoulder.rotation.x = armL; m.armR.shoulder.rotation.x = armR;
-    m.armL.shoulder.rotation.z = -spread; m.armR.shoulder.rotation.z = spread;
-    m.armL.elbow.rotation.x = elbow; m.armR.elbow.rotation.x = elbow;
-
-    m.packBody.scale.set(1 + 0.35 * packW, 1 + 0.45 * packW, 1 + 1.5 * packW);
-    const rollS = smoothstep(0.25, 0.55, packW), pouchS = smoothstep(0.6, 0.9, packW);
-    m.roll.visible = rollS > 0.01; m.pouch.visible = pouchS > 0.01;
-    m.roll.scale.setScalar(Math.max(0.01, rollS));
-    m.roll.position.set(0, 0.42 * (1 + 0.45 * packW) + 0.08, 0.1 * (1 + 1.5 * packW));
-    m.pouch.scale.setScalar(Math.max(0.01, pouchS));
-    m.pouch.position.set(0, 0.16, 0.2 * (1 + 1.5 * packW) + 0.05);
+    character.group.position.set(position.x, position.y + stepOffset, position.z);
+    character.group.rotation.y = player.yaw;
+    character.setCarry(packW);
+    pose.speed = hSpeed;
+    pose.phase = phase;
+    pose.stride = stride;
+    pose.sprint = player.swimming ? 0 : clamp((hSpeed - walkEff) / Math.max(0.01, sprintEff - walkEff), 0, 1);
+    pose.grounded = player.grounded || player.swimming;
+    pose.vy = velocity.y;
+    pose.windup = windup > 0;
+    pose.crouch = player.crouching;
+    pose.swim = player.swimming;
+    pose.dead = !alive;
+    pose.turn = yawRate;
+    pose.carry = packW;
+    pose.flinch = flinch / 0.3;
+    pose.flinchSide = flinchSide;
+    character.update(dt, pose);
   }
 
   /** Fraction of the way from the head to the wanted camera spot that is clear. */
@@ -573,7 +437,7 @@ export function createPlayer({ scene, camera, world, input, bus }) {
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
 
     // Too close to see past the character: hide it instead of filling the screen.
-    model.root.visible = camFrac * CAM_DIST > 0.9;
+    character.group.visible = camFrac * CAM_DIST > 0.9;
 
     const kick = player.sprinting ? clamp((hSpeed - walkEff) / Math.max(0.01, sprintEff - walkEff), 0, 1) : 0;
     const fov = lerp(camera.fov, baseFov + FOV_KICK * kick, damp(6, dt));
@@ -599,13 +463,13 @@ export function createPlayer({ scene, camera, world, input, bus }) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    scene.remove(model.root);
-    model.dispose();
+    scene.remove(character.group);
+    character.dispose();
     if (camera.fov !== baseFov) { camera.fov = baseFov; camera.updateProjectionMatrix(); }
   }
 
   // Place the model and camera before the first frame so nothing renders at the origin.
-  animate(1 / 60, 0, P.WALK, P.SPRINT, 0, true);
+  animate(1 / 60, 0, P.WALK, P.SPRINT, 0, true, strideLength(0));
   updateCamera(1 / 60, P.SPRINT, P.WALK, 0);
 
   return player;

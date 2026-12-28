@@ -1,6 +1,6 @@
 // Player and input tests. Run from the tidebreak folder: node tests/player.test.mjs
 import assert from 'node:assert/strict';
-import { CFG } from '../src/config.js';
+import { CFG, DEFAULT_LOOK, normaliseLook } from '../src/config.js';
 import { mulberry32 } from '../src/util.js';
 import { createPlayer } from '../src/player.js';
 import * as inputModule from '../src/input.js';
@@ -10,12 +10,12 @@ const P = CFG.PLAYER;
 const DT = 1 / 60;
 let frames = 0, passed = 0;
 
-function make(worldOverrides = {}) {
+function make(worldOverrides = {}, look) {
   const ctx = makeCtx();
   const world = stubWorld(worldOverrides);
   const input = stubInput();
   const camera = stubCamera();
-  const player = createPlayer({ scene: ctx.scene, camera, world, input, bus: ctx.bus });
+  const player = createPlayer({ scene: ctx.scene, camera, world, input, bus: ctx.bus, look });
   return { ctx, world, input, camera, player, events: ctx.events };
 }
 
@@ -404,7 +404,7 @@ test('dispose removes the character and leaves the scene empty', () => {
   const env = make();
   assert.ok(countObjects(env.ctx.scene) > 10, 'character is in the scene');
   let shadowCasters = 0;
-  env.ctx.scene.traverse((o) => { if (o.isMesh) { assert.equal(o.material.flatShading, true); if (o.castShadow) shadowCasters += 1; } });
+  env.ctx.scene.traverse((o) => { if (o.isMesh) { assert.equal(o.material.flatShading, false, 'the body is smooth shaded'); if (o.castShadow) shadowCasters += 1; } });
   assert.ok(shadowCasters > 10);
   env.player.carryWeight = 1;
   step(env, 120);
@@ -442,6 +442,108 @@ test('backpack grows with carryWeight and the character is about HEIGHT tall', (
   env.player.carryWeight = 0; env.input.crouch = true;
   step(env, 120);
   assert.ok(size().top < empty.top - 0.25, 'crouching lowers the silhouette');
+});
+
+test('look is optional, honoured, and can be changed while playing', () => {
+  const plain = make(flat);
+  assert.deepEqual(plain.player.character.look, DEFAULT_LOOK, 'no look means the default look');
+  const wanted = { body: 'male', skin: 'umber', hair: 'mohawk', hairColor: 'teal', outfit: 'drifter', outfitColor: 'slate' };
+  const env = make(flat, wanted);
+  assert.deepEqual(env.player.character.look, wanted);
+  const names = (e) => { const n = []; e.ctx.scene.traverse((o) => { if (o.isMesh) n.push(o.name); }); return n.sort().join(); };
+  assert.notEqual(names(env), names(plain), 'a drifter has coat tails the explorer does not');
+  assert.ok(names(env).includes('tailL') && !names(plain).includes('tailL'));
+  const odd = make(flat, { body: 'robot', hair: 7 });
+  assert.deepEqual(odd.player.character.look, normaliseLook({ body: 'robot', hair: 7 }), 'bad ids fall back');
+  // Changing the look mid-run keeps the player where it is and the scene tidy.
+  env.input.move.z = 1;
+  step(env, 60);
+  const before = countObjects(env.ctx.scene), z = env.player.position.z;
+  env.player.setLook({ ...wanted, outfit: 'diver', hair: 'bald' });
+  assert.equal(env.player.character.look.outfit, 'diver');
+  step(env, 60);
+  assert.ok(env.player.position.z < z - 5, 'still walking after the change');
+  env.player.setLook(wanted);
+  assert.equal(countObjects(env.ctx.scene), before, 'same look, same number of objects');
+  env.player.dispose();
+  assert.equal(countObjects(env.ctx.scene), 0);
+});
+
+test('a jump goes through anticipation, push-off, tuck, reach and an absorbing landing', () => {
+  const run = (moving) => {
+    const env = make(flat);
+    const { player, input, events } = env;
+    const J = player.character.joints;
+    const bend = () => -Math.min(J.legL.knee.rotation.x, J.legR.knee.rotation.x);   // the more bent knee, radians
+    const straight = () => -Math.max(J.legL.knee.rotation.x, J.legR.knee.rotation.x);
+    if (moving) { input.move.z = 1; input.sprint = true; }
+    step(env, 90);
+    const hipStand = J.hips.position.y, restBend = moving ? 0 : bend();
+    if (!moving) assert.ok(restBend < 0.35, `standing legs are nearly straight: ${restBend}`);
+    input.jumpPressed = true;
+    let windFrames = 0, windDrop = 0, windArm = 0, minStraight = 9, apexBend = 0, apexY = 0, reachBend = 9;
+    let landDrop = 0, landBend = 0, landed = -1, armUp = -9, spread = 0;
+    step(env, 110, DT, (i) => {
+      if (i === 0) return;                               // state below is the result of the previous update
+      const air = !player.grounded;
+      if (!air && landed < 0 && !events.some((e) => e.name === 'jump')) {
+        windFrames += 1;
+        windDrop = Math.max(windDrop, hipStand - J.hips.position.y);
+        windArm = Math.min(windArm, J.armL.shoulder.rotation.x, J.armR.shoulder.rotation.x);
+      } else if (air) {
+        if (player.velocity.y > 3) { minStraight = Math.min(minStraight, straight()); armUp = Math.max(armUp, J.armL.shoulder.rotation.x, J.armR.shoulder.rotation.x); }
+        if (Math.abs(player.velocity.y) < 0.6) { apexBend = Math.max(apexBend, bend()); apexY = player.position.y; }
+        if (player.velocity.y < -5.5) { reachBend = Math.min(reachBend, bend()); spread = Math.max(spread, J.armR.shoulder.rotation.z); }
+      } else if (events.some((e) => e.name === 'land')) {
+        if (landed < 0) landed = i;
+        if (i - landed < 20) { landDrop = Math.max(landDrop, hipStand - J.hips.position.y); landBend = Math.max(landBend, bend()); }
+      }
+    });
+    assert.ok(windFrames >= 2 && windFrames * DT <= 0.085, `takeoff within 0.085 s of the press: ${windFrames} frames`);
+    assert.ok(windDrop > 0.06, `anticipation lowers the hips: ${windDrop}`);
+    assert.ok(windArm < (moving ? -0.3 : -0.4), `arms swing back before the jump: ${windArm}`);
+    assert.ok(minStraight < 0.5, `push-off extends a leg: ${minStraight}`);
+    assert.ok(armUp > 1.2, `an arm drives up at takeoff: ${armUp}`);
+    assert.ok(apexY > 0.9, `reached the apex: ${apexY}`);
+    assert.ok(apexBend > 1.1, `knees tuck at the apex: ${apexBend}`);
+    assert.ok(reachBend < apexBend - 0.5, `legs reach for the ground on the way down: ${reachBend} from ${apexBend}`);
+    assert.ok(spread > 0.4, `arms open for balance while falling: ${spread}`);
+    assert.ok(landed > 0, 'landed');
+    assert.ok(landDrop > 0.1 && landBend > reachBend + 0.3, `the landing is absorbed by the knees: drop ${landDrop}, bend ${landBend}`);
+    step(env, 60);
+    near(J.hips.position.y, hipStand, moving ? 0.08 : 0.01, 'recovers to the stance it started from');
+    return { J, env };
+  };
+  run(false);
+  const { env } = run(true);
+  assert.ok(hSpeed(env.player) > P.WALK, 'a running jump keeps its speed');
+
+  // A running jump leads with one leg; a standing jump keeps the legs together.
+  const split = (moving) => {
+    const e = make(flat);
+    if (moving) { e.input.move.z = 1; step(e, 60); }
+    e.input.jumpPressed = true;
+    let most = 0;
+    step(e, 50, DT, () => {
+      const L = e.player.character.joints;
+      if (!e.player.grounded) most = Math.max(most, Math.abs(L.legL.hip.rotation.x - L.legR.hip.rotation.x));
+    });
+    return most;
+  };
+  const standing = split(false), running = split(true);
+  assert.ok(standing < 0.05, `standing jump is symmetric: ${standing}`);
+  assert.ok(running > 0.5, `running jump splits the legs: ${running}`);
+
+  // Walking off a ledge is a fall, not a jump: no tuck.
+  const ledge = make({ heightAt: (x, z) => (z < -3 ? 0 : 3), spawn: { x: 0, z: 0, yaw: 0 }, obstacles: [] });
+  ledge.input.move.z = 1;
+  let fallBend = 0, airFrames = 0;
+  step(ledge, 80, DT, () => {
+    airFrames = ledge.player.grounded ? 0 : airFrames + 1;
+    const L = ledge.player.character.joints;               // the running stride has blended out after 10 frames
+    if (airFrames > 10) fallBend = Math.max(fallBend, -L.legL.knee.rotation.x, -L.legR.knee.rotation.x);
+  });
+  assert.ok(fallBend > 0.2 && fallBend < 1.0, `falling off a ledge keeps the legs loose, with no tuck: ${fallBend}`);
 });
 
 // ---------- input.js against a minimal fake DOM ----------

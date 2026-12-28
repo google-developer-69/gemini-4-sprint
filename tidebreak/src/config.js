@@ -67,3 +67,156 @@ export const CSS = {
   font: "'Segoe UI', system-ui, -apple-system, Roboto, sans-serif",
   mono: "ui-monospace, 'Cascadia Mono', Consolas, monospace"
 };
+
+// ---------------------------------------------------------------------------------------------
+// Character looks. The customise screen lists these; character.js builds from them.
+// A "look" is { body, skin, hair, hairColor, outfit, outfitColor }, each an id from below.
+export const LOOKS = {
+  body: [
+    { id: 'male', label: 'Male' },
+    { id: 'female', label: 'Female' }
+  ],
+  skin: [
+    { id: 'porcelain', label: 'Porcelain', color: 0xf3d6c4 },
+    { id: 'sand', label: 'Sand', color: 0xe2b48f },
+    { id: 'honey', label: 'Honey', color: 0xc98f62 },
+    { id: 'bronze', label: 'Bronze', color: 0xa66f45 },
+    { id: 'umber', label: 'Umber', color: 0x7a4a2c },
+    { id: 'ebony', label: 'Ebony', color: 0x4a2c1c }
+  ],
+  hair: [
+    { id: 'short', label: 'Short' },
+    { id: 'buzz', label: 'Buzz cut' },
+    { id: 'curly', label: 'Curly' },
+    { id: 'bob', label: 'Bob' },
+    { id: 'long', label: 'Long' },
+    { id: 'ponytail', label: 'Ponytail' },
+    { id: 'bun', label: 'Top bun' },
+    { id: 'mohawk', label: 'Mohawk' },
+    { id: 'bald', label: 'Bald' }
+  ],
+  hairColor: [
+    { id: 'black', label: 'Black', color: 0x17130f },
+    { id: 'brown', label: 'Brown', color: 0x4b2e1c },
+    { id: 'auburn', label: 'Auburn', color: 0x8a3b1e },
+    { id: 'blonde', label: 'Blonde', color: 0xd9b56a },
+    { id: 'silver', label: 'Silver', color: 0xc9ccd2 },
+    { id: 'teal', label: 'Teal', color: 0x2fb3a6 }
+  ],
+  outfit: [
+    { id: 'explorer', label: 'Explorer' },   // field shirt, cargo trousers, boots
+    { id: 'islander', label: 'Islander' },   // loose tee, shorts, sandals
+    { id: 'diver', label: 'Diver' },         // fitted wetsuit with panel lines
+    { id: 'street', label: 'Street' },       // hoodie, joggers, trainers
+    { id: 'tactical', label: 'Tactical' },   // vest over long sleeves, combat trousers
+    { id: 'drifter', label: 'Drifter' }      // long open coat over tee and trousers
+  ],
+  outfitColor: [
+    { id: 'ember', label: 'Ember', primary: 0xd9603b, secondary: 0x3b3a40 },
+    { id: 'reef', label: 'Reef', primary: 0x1f9aa6, secondary: 0x23303f },
+    { id: 'moss', label: 'Moss', primary: 0x5f8a4a, secondary: 0x4a3b2a },
+    { id: 'dune', label: 'Dune', primary: 0xd8c49a, secondary: 0x6b5a45 },
+    { id: 'orchid', label: 'Orchid', primary: 0x9a5fd0, secondary: 0x2a2440 },
+    { id: 'slate', label: 'Slate', primary: 0x5b6472, secondary: 0x1d2128 }
+  ]
+};
+
+export const DEFAULT_LOOK = {
+  body: 'female', skin: 'honey', hair: 'ponytail', hairColor: 'black', outfit: 'explorer', outfitColor: 'ember'
+};
+
+/** Returns a complete, valid look: unknown or missing ids fall back to DEFAULT_LOOK. */
+export function normaliseLook(look) {
+  const out = {};
+  for (const key of Object.keys(DEFAULT_LOOK)) {
+    const wanted = look && look[key];
+    out[key] = LOOKS[key].some((o) => o.id === wanted) ? wanted : DEFAULT_LOOK[key];
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Version 3: the pulse pistol, difficulty levels and player settings.
+
+export const WEAPON = {
+  MAG: 12,                 // rounds per magazine
+  FIRE_INTERVAL: 0.17,     // seconds between shots while the trigger is held
+  RELOAD_SECONDS: 1.5,
+  RANGE: 80,
+  DAMAGE: 34,
+  WEAK_MULT: 2.5,          // hitting a sentry's eye
+  SPREAD_HIP: 0.034,       // radians of random spread from the hip
+  SPREAD_AIM: 0.006,       // while aiming down the sights
+  SPREAD_MOVE: 0.02,       // added at full run speed
+  SPREAD_PER_SHOT: 0.012,  // bloom added per shot, recovers quickly
+  RECOIL_PITCH: 0.012,     // radians of camera kick per shot
+  AIM_FOV: 42,             // field of view while aiming
+  AIM_MOVE_FACTOR: 0.55,   // movement speed while aiming
+  SHOT_HEAR_RANGE: 48,     // sentries this close hear a shot and investigate
+  ASSIST_CONE: 0.075,      // radians: full-strength bullet magnetism bends a shot this far
+  ASSIST_FRICTION: 0.55    // full-strength look slowdown while the crosshair is on a sentry
+};
+
+// Every number a difficulty changes lives here; modules receive the chosen entry as `difficulty`.
+export const DIFFICULTIES = [
+  {
+    id: 'easy', label: 'Easy',
+    blurb: 'Fewer sentries, a slow tide, strong aim assist and unlimited ammo.',
+    runSeconds: 330, sentries: 5, heavies: 0, minAlive: 0, respawnSeconds: 0,
+    sentryHp: 60, sentryDamage: 12, sentrySpeed: 0.85, detectFactor: 1.7, ranged: false,
+    aimAssist: 1, infiniteAmmo: true, startReserve: 0, ammoBoxes: 0, medkits: 5, dropChance: 0.5,
+    carrySlow: 0.2, markers: true, missedBoatKeeps: 0.75, scoreMult: 1
+  },
+  {
+    id: 'normal', label: 'Normal',
+    blurb: 'The intended run. Light aim assist; find ammo and reload.',
+    runSeconds: 270, sentries: 8, heavies: 1, minAlive: 0, respawnSeconds: 0,
+    sentryHp: 100, sentryDamage: 22, sentrySpeed: 1, detectFactor: 1.15, ranged: false,
+    aimAssist: 0.45, infiniteAmmo: false, startReserve: 36, ammoBoxes: 7, medkits: 3, dropChance: 0.45,
+    carrySlow: 0.3, markers: true, missedBoatKeeps: 0.5, scoreMult: 1.5
+  },
+  {
+    id: 'hard', label: 'Hard',
+    blurb: 'More and tougher sentries that are replaced when destroyed. Barely any aim assist.',
+    runSeconds: 225, sentries: 11, heavies: 3, minAlive: 6, respawnSeconds: 14,
+    sentryHp: 140, sentryDamage: 30, sentrySpeed: 1.1, detectFactor: 0.9, ranged: true,
+    aimAssist: 0.15, infiniteAmmo: false, startReserve: 24, ammoBoxes: 6, medkits: 2, dropChance: 0.35,
+    carrySlow: CFG.PLAYER.MAX_CARRY_SLOW, markers: false, missedBoatKeeps: 0.25, scoreMult: 2.5
+  },
+  {
+    id: 'nightmare', label: 'Nightmare',
+    blurb: 'The island is never clear: very strong sentries keep arriving. No aim assist, scarce ammo.',
+    runSeconds: 200, sentries: 14, heavies: 5, minAlive: 10, respawnSeconds: 6,
+    sentryHp: 230, sentryDamage: 42, sentrySpeed: 1.22, detectFactor: 0.7, ranged: true,
+    aimAssist: 0, infiniteAmmo: false, startReserve: 12, ammoBoxes: 5, medkits: 1, dropChance: 0.3,
+    carrySlow: CFG.PLAYER.MAX_CARRY_SLOW, markers: false, missedBoatKeeps: 0, scoreMult: 4
+  }
+];
+export const DEFAULT_DIFFICULTY = 'normal';
+export const difficultyById = (id) => DIFFICULTIES.find((d) => d.id === id) || DIFFICULTIES.find((d) => d.id === DEFAULT_DIFFICULTY);
+
+// A respawned sentry must appear at least this far from the player and outside what they can see.
+export const RESPAWN = { MIN_DISTANCE: 42, VIEW_HALF_ANGLE: 1.25 };
+
+export const SETTINGS = {
+  sensitivity: { label: 'Mouse sensitivity', min: 0.2, max: 3, step: 0.05, default: 1 },
+  invertY: { label: 'Invert vertical look', default: false },
+  aimToggle: { label: 'Aim: toggle instead of hold', default: false },
+  fov: { label: 'Field of view', min: 50, max: 90, step: 1, default: 62 },
+  volume: { label: 'Volume', min: 0, max: 1, step: 0.05, default: 0.8 },
+  quality: { label: 'Graphics quality', options: [{ id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }], default: 'high' },
+  shake: { label: 'Camera shake', default: true },
+  cones: { label: 'Show sentry vision cones', default: true }
+};
+
+/** Returns complete, in-range settings: unknown or out-of-range values fall back to defaults. */
+export function normaliseSettings(settings) {
+  const out = {};
+  for (const [key, spec] of Object.entries(SETTINGS)) {
+    const value = settings ? settings[key] : undefined;
+    if (spec.options) out[key] = spec.options.some((o) => o.id === value) ? value : spec.default;
+    else if (typeof spec.default === 'boolean') out[key] = typeof value === 'boolean' ? value : spec.default;
+    else out[key] = Number.isFinite(value) ? Math.min(spec.max, Math.max(spec.min, value)) : spec.default;
+  }
+  return out;
+}

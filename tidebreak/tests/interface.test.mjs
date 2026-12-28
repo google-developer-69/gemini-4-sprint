@@ -8,7 +8,7 @@ assert.equal(typeof globalThis.document, 'undefined');
 assert.equal(typeof globalThis.AudioContext, 'undefined');
 const { createUI, formatClock, formatValue, alertLevel } = await import('../src/ui.js');
 const { createAudio } = await import('../src/audio.js');
-const { CFG } = await import('../src/config.js');
+const { CFG, LOOKS, DEFAULT_LOOK, normaliseLook } = await import('../src/config.js');
 
 let passed = 0;
 const test = async (name, fn) => {
@@ -72,7 +72,8 @@ function makeDoc() {
     removeAttribute(k) { writes++; delete this.attrs[k]; }
     addEventListener(type, fn) { if (!this.listeners.has(type)) this.listeners.set(type, new Set()); this.listeners.get(type).add(fn); }
     removeEventListener(type, fn) { this.listeners.get(type)?.delete(fn); }
-    click() { for (const fn of [...(this.listeners.get('click') || [])]) fn({ type: 'click' }); }
+    click(ev = {}) { this.fire('click', ev); }
+    fire(type, ev = {}) { const e = { type, target: this, ...ev }; for (const fn of [...(this.listeners.get(type) || [])]) fn(e); return e; }
     focus() { doc.focused = this; }
     has(c) { return this._classes.has(c); }
     find(cls) { return this.findAll(cls)[0] || null; }
@@ -435,9 +436,305 @@ await test('result: a different headline per outcome; banked is zero unless extr
   ui.dispose();
 });
 
+// ---------- customise ----------
+const LOOK_KEYS = Object.keys(LOOKS);
+const groupsOf = (doc) => doc.root.findAll('tb-cgroup');
+const groupFor = (doc, k) => groupsOf(doc).find((g) => g.getAttribute('data-key') === k);
+const optionsOf = (group) => group.findAll('tb-copt');
+const optionFor = (doc, k, id) => optionsOf(groupFor(doc, k)).find((o) => o.getAttribute('data-id') === id);
+const selectedIn = (group) => optionsOf(group).filter((o) => o.getAttribute('aria-checked') === 'true').map((o) => o.getAttribute('data-id'));
+const shownLook = (doc) => Object.fromEntries(LOOK_KEYS.map((k) => [k, selectedIn(groupFor(doc, k))[0]]));
+const otherId = (k, id) => LOOKS[k].find((o) => o.id !== id).id;
+const footButton = (doc, label) => doc.root.find('tb-custom-foot').findAll('tb-btn').find((b) => b.textContent === label);
+
+await test('title: Customise button only with onCustomize; it calls the callback once', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const title = doc.root.find('tb-title');
+  const custom = title.find('tb-btn-secondary');
+  assert.equal(custom.textContent, 'Customise');
+  let starts = 0, opens = 0;
+  ui.showTitle({ best: 0, onStart: () => starts++ });
+  assert.equal(custom.visible, false, 'no Customise button without onCustomize');
+  custom.click();
+  assert.equal(opens, 0);
+
+  ui.showTitle({ best: 0, onStart: () => starts++, onCustomize: () => opens++ });
+  assert.equal(custom.visible, true);
+  assert.equal(title.find('tb-btn-primary').textContent, 'Start run', 'Start stays the primary action');
+  assert.equal(doc.focused, title.find('tb-btn-primary'));
+  // Enter while the Customise button has focus belongs to that button, not to Start
+  doc.defaultView.dispatch('keydown', key('Enter', { target: custom }));
+  doc.defaultView.dispatch('keyup', key('Enter'));
+  assert.equal(starts, 0);
+  custom.click();
+  custom.click();
+  assert.equal(opens, 1, 'a double click opens it once');
+  assert.equal(starts, 0);
+
+  ui.showTitle({ best: 0, onStart: () => starts++ });
+  assert.equal(custom.visible, false, 'the button goes away again when the callback is dropped');
+  ui.dispose();
+});
+
+await test('customise: one group per LOOKS key, one option per entry, initial look selected', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  assert.equal(typeof ui.showCustomize, 'function');
+  const screen = doc.root.find('tb-custom');
+  assert.equal(screen.visible, false);
+  const look = { body: 'male', skin: LOOKS.skin.at(-1).id, hair: LOOKS.hair.at(-1).id, hairColor: LOOKS.hairColor[0].id, outfit: LOOKS.outfit.at(-1).id, outfitColor: LOOKS.outfitColor.at(-1).id };
+  const changes = [];
+  ui.showTitle({ best: 0, onStart() {}, onCustomize() {} });
+  ui.showCustomize({ look, onChange: (l) => changes.push(l), onDone() {} });
+  assert.equal(screen.visible, true);
+  assert.equal(doc.root.find('tb-title').visible, false, 'it replaces the title');
+  assert.equal(doc.root.find('tb-hud').visible, false);
+  assert.equal(screen.has('tb-screen'), false, 'no full-window backdrop over the character');
+
+  const groups = groupsOf(doc);
+  assert.deepEqual(groups.map((g) => g.getAttribute('data-key')), LOOK_KEYS);
+  const headings = groups.map((g) => g.find('tb-label').textContent);
+  assert.deepEqual(headings, ['Body', 'Skin', 'Hair', 'Hair colour', 'Outfit', 'Outfit colour']);
+  for (const k of LOOK_KEYS) {
+    const g = groupFor(doc, k);
+    const opts = optionsOf(g);
+    assert.equal(g.getAttribute('role'), 'radiogroup');
+    assert.equal(opts.length, LOOKS[k].length, `${k} has one option per entry`);
+    assert.deepEqual(opts.map((o) => o.getAttribute('data-id')), LOOKS[k].map((o) => o.id));
+    assert.ok(opts.every((o) => o.getAttribute('role') === 'radio' && o.tagName === 'BUTTON'));
+    assert.deepEqual(selectedIn(g), [look[k]], `${k} shows the initial choice and only that`);
+    assert.deepEqual(opts.filter((o) => o.getAttribute('tabindex') === '0').map((o) => o.getAttribute('data-id')), [look[k]], 'one tab stop per group');
+    const entry = LOOKS[k].find((o) => o.id === look[k]);
+    assert.equal(g.find('tb-cval').textContent, entry.label, 'the chosen label is written out');
+    LOOKS[k].forEach((e, i) => {
+      // every option carries its label, as text or as an accessible name
+      assert.ok(opts[i].textContent === e.label || opts[i].getAttribute('aria-label') === e.label, `${k}/${e.id} is labelled`);
+      const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+      if (e.color != null) assert.equal(opts[i].style.props['--sw'], hex(e.color));
+      if (e.primary != null) { assert.equal(opts[i].style.props['--sw'], hex(e.primary)); assert.equal(opts[i].style.props['--sw2'], hex(e.secondary)); }
+    });
+  }
+  assert.equal(doc.focused, optionFor(doc, LOOK_KEYS[0], look[LOOK_KEYS[0]]), 'focus lands on the first group');
+  assert.ok(footButton(doc, 'Randomise') && footButton(doc, 'Done'));
+  assert.equal(changes.length, 0, 'showing the screen is not a change');
+  ui.dispose();
+});
+
+await test('customise: choosing an option calls onChange once with a full look that differs only in that key', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const changes = [];
+  let current = { ...DEFAULT_LOOK };
+  ui.showCustomize({ look: current, onChange: (l) => changes.push(l), onDone() {} });
+  for (const k of LOOK_KEYS) {
+    const want = otherId(k, current[k]);
+    const before = changes.length;
+    optionFor(doc, k, want).click();
+    assert.equal(changes.length, before + 1, `${k}: one call`);
+    const got = changes.at(-1);
+    assert.deepEqual(got, { ...current, [k]: want });
+    assert.deepEqual(Object.keys(got).sort(), Object.keys(DEFAULT_LOOK).sort());
+    assert.deepEqual(got, normaliseLook(got));
+    assert.deepEqual(selectedIn(groupFor(doc, k)), [want]);
+    optionFor(doc, k, want).click();
+    assert.equal(changes.length, before + 1, 'picking the selected option again is not a change');
+    current = got;
+  }
+  assert.equal(new Set(changes).size, changes.length, 'a new object every time');
+  changes[0].body = 'tampered';
+  assert.notEqual(shownLook(doc).body, 'tampered', 'the caller cannot reach the internal look');
+
+  // arrow keys move within a group and wrap; Home and End jump
+  const k = 'hair';
+  const ids = LOOKS[k].map((o) => o.id);
+  const start = ids.indexOf(current[k]);
+  let ev = optionFor(doc, k, ids[start]).fire('keydown', key('ArrowRight'));
+  assert.equal(ev.prevented, true);
+  const next = ids[(start + 1) % ids.length];
+  assert.deepEqual(selectedIn(groupFor(doc, k)), [next]);
+  assert.equal(doc.focused, optionFor(doc, k, next));
+  assert.deepEqual(changes.at(-1), { ...current, [k]: next });
+  optionFor(doc, k, next).fire('keydown', key('ArrowLeft'));
+  assert.deepEqual(selectedIn(groupFor(doc, k)), [ids[start]]);
+  optionFor(doc, k, ids[start]).fire('keydown', key('End'));
+  assert.deepEqual(selectedIn(groupFor(doc, k)), [ids.at(-1)]);
+  optionFor(doc, k, ids.at(-1)).fire('keydown', key('ArrowDown'));
+  assert.deepEqual(selectedIn(groupFor(doc, k)), [ids[0]], 'wraps forward');
+  optionFor(doc, k, ids[0]).fire('keydown', key('ArrowUp'));
+  assert.deepEqual(selectedIn(groupFor(doc, k)), [ids.at(-1)], 'wraps back');
+  optionFor(doc, k, ids.at(-1)).fire('keydown', key('Home'));
+  assert.deepEqual(selectedIn(groupFor(doc, k)), [ids[0]]);
+  const n = changes.length;
+  ev = optionFor(doc, k, ids[0]).fire('keydown', key('x'));
+  assert.equal(changes.length, n);
+  assert.notEqual(ev.prevented, true, 'other keys are left alone');
+  ui.dispose();
+});
+
+await test('customise: an invalid or missing initial look is normalised', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const changes = [];
+  ui.showCustomize({ look: { body: 'robot', skin: 42, hair: LOOKS.hair[0].id, extra: 'x' }, onChange: (l) => changes.push(l), onDone() {} });
+  assert.deepEqual(shownLook(doc), { ...DEFAULT_LOOK, hair: LOOKS.hair[0].id });
+  const want = otherId('skin', DEFAULT_LOOK.skin);
+  optionFor(doc, 'skin', want).click();
+  assert.deepEqual(changes, [{ ...DEFAULT_LOOK, hair: LOOKS.hair[0].id, skin: want }], 'no stray keys leak through');
+  ui.showCustomize({ onChange() {}, onDone() {} });
+  assert.deepEqual(shownLook(doc), DEFAULT_LOOK);
+  ui.showCustomize();
+  assert.deepEqual(shownLook(doc), DEFAULT_LOOK);
+  optionFor(doc, 'body', otherId('body', DEFAULT_LOOK.body)).click(); // no callbacks given: must not throw
+  ui.dispose();
+});
+
+await test('customise: Randomise always yields ids from LOOKS and calls onChange', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const changes = [];
+  ui.showCustomize({ look: DEFAULT_LOOK, onChange: (l) => changes.push(l), onDone() {} });
+  const btn = footButton(doc, 'Randomise');
+  const seen = new Set();
+  let prev = { ...DEFAULT_LOOK };
+  for (let i = 0; i < 300; i++) {
+    btn.click();
+    assert.equal(changes.length, i + 1, 'one call per press');
+    const l = changes.at(-1);
+    assert.deepEqual(Object.keys(l).sort(), Object.keys(DEFAULT_LOOK).sort());
+    for (const k of LOOK_KEYS) assert.ok(LOOKS[k].some((o) => o.id === l[k]), `${k}: ${l[k]} exists`);
+    assert.notDeepEqual(l, prev, 'a press always changes something');
+    assert.deepEqual(shownLook(doc), l, 'the panel shows what was reported');
+    seen.add(JSON.stringify(l));
+    prev = l;
+  }
+  assert.ok(seen.size > 100, `it really is random (${seen.size} distinct looks)`);
+  const real = Math.random;
+  try {
+    for (const r of [0, 0.999999999, 1]) { Math.random = () => r; btn.click(); for (const k of LOOK_KEYS) assert.ok(LOOKS[k].some((o) => o.id === changes.at(-1)[k])); }
+  } finally { Math.random = real; }
+  ui.dispose();
+});
+
+await test('customise: Done and Escape each call onDone once with the current look', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const done = [];
+  ui.showCustomize({ look: DEFAULT_LOOK, onChange() {}, onDone: (l) => done.push(l) });
+  const want = otherId('outfit', DEFAULT_LOOK.outfit);
+  optionFor(doc, 'outfit', want).click();
+  const btn = footButton(doc, 'Done');
+  btn.click();
+  btn.click();
+  assert.deepEqual(done, [{ ...DEFAULT_LOOK, outfit: want }], 'a double click finishes once');
+
+  ui.showCustomize({ look: done[0], onChange() {}, onDone: (l) => done.push(l) });
+  assert.deepEqual(shownLook(doc), done[0]);
+  const want2 = otherId('body', done[0].body);
+  optionFor(doc, 'body', want2).click();
+  const esc = key('Escape');
+  doc.defaultView.dispatch('keydown', esc);
+  doc.defaultView.dispatch('keydown', key('Escape', { repeat: true }));
+  doc.defaultView.dispatch('keyup', key('Escape'));
+  assert.equal(done.length, 2);
+  assert.equal(esc.prevented, true);
+  assert.deepEqual(done[1], { ...done[0], body: want2 });
+  assert.notEqual(done[0], done[1]);
+
+  ui.showHUD();
+  doc.defaultView.dispatch('keydown', key('Escape'));
+  btn.click();
+  assert.equal(done.length, 2, 'Escape and Done do nothing once the screen is gone');
+  ui.dispose();
+});
+
+await test('customise: Enter and Space never start a run, and a held key does not carry between screens', () => {
+  const doc = makeDoc();
+  const win = doc.defaultView;
+  const ui = createUI(doc.root);
+  let starts = 0, opens = 0;
+  const done = [];
+  const title = () => ui.showTitle({ best: 0, onStart: () => starts++, onCustomize: () => { opens++; ui.showCustomize({ look: DEFAULT_LOOK, onChange() {}, onDone: (l) => { done.push(l); title(); } }); } });
+  title();
+  const startBtn = doc.root.find('tb-title').find('tb-btn-primary');
+  const customBtn = doc.root.find('tb-title').find('tb-btn-secondary');
+  const doneBtn = footButton(doc, 'Done');
+
+  customBtn.click();
+  assert.equal(opens, 1);
+  for (const k of ['Enter', ' ']) {
+    const ev = key(k);
+    win.dispatch('keydown', ev);
+    win.dispatch('keyup', key(k));
+    assert.notEqual(ev.prevented, true, 'the key is left for the focused control');
+  }
+  startBtn.click();
+  assert.equal(starts, 0, 'nothing on the hidden title reacts');
+  assert.equal(done.length, 0);
+
+  // Enter held down on Done: the screen changes, and the auto-repeat clicks that the browser
+  // then sends to the newly focused Start button (detail 0) must not start a run.
+  win.dispatch('keydown', key('Enter', { target: doneBtn }));
+  doneBtn.click({ detail: 0 });
+  assert.equal(done.length, 1);
+  assert.equal(doc.root.find('tb-title').visible, true, 'onDone brought the title back');
+  assert.equal(doc.focused, startBtn);
+  for (let i = 0; i < 5; i++) {
+    win.dispatch('keydown', key('Enter', { repeat: true, target: startBtn }));
+    startBtn.click({ detail: 0 });
+  }
+  assert.equal(starts, 0, 'the held key does not carry over');
+  win.dispatch('keyup', key('Enter'));
+  win.dispatch('keydown', key('Enter', { target: startBtn }));
+  assert.equal(starts, 1, 'a fresh press works');
+  win.dispatch('keyup', key('Enter'));
+
+  // same the other way: Enter held on Customise must not press Done on the customise screen
+  title();
+  win.dispatch('keydown', key('Enter', { target: customBtn }));
+  assert.equal(starts, 1);
+  customBtn.click({ detail: 0 });
+  assert.equal(opens, 2);
+  doneBtn.click({ detail: 0 });
+  assert.equal(done.length, 1);
+  win.dispatch('blur', {});
+  doneBtn.click({ detail: 0 });
+  assert.equal(done.length, 2, 'losing focus forgets held keys');
+  doneBtn.click({ detail: 1 });
+  ui.dispose();
+});
+
+await test('customise: after onDone the title works again; dispose leaves nothing behind', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  let starts = 0;
+  const done = [];
+  ui.showTitle({ best: 500, onStart: () => starts++, onCustomize() {} });
+  ui.showCustomize({ look: DEFAULT_LOOK, onChange() {}, onDone: (l) => { done.push(l); ui.showTitle({ best: 500, onStart: () => starts++, onCustomize() {} }); } });
+  footButton(doc, 'Done').click();
+  assert.equal(done.length, 1);
+  assert.equal(doc.root.find('tb-custom').visible, false);
+  assert.equal(doc.root.find('tb-title').visible, true);
+  assert.equal(doc.root.find('tb-best-num').textContent, '500');
+  doc.defaultView.dispatch('keydown', key('Enter'));
+  assert.equal(starts, 1);
+  optionFor(doc, 'body', otherId('body', DEFAULT_LOOK.body)).click();
+  assert.deepEqual(shownLook(doc), DEFAULT_LOOK, 'hidden options are inert');
+
+  const buttons = [...doc.root.findAll('tb-copt'), ...doc.root.findAll('tb-btn')];
+  ui.dispose();
+  assert.equal(doc.root.children.length, 0);
+  assert.equal(doc.defaultView.count(), 0);
+  assert.ok(buttons.length > 20);
+  for (const b of buttons) for (const set of b.listeners.values()) assert.equal(set.size, 0, 'no element listeners left');
+  ui.showCustomize({ look: DEFAULT_LOOK }); // safe after dispose
+  assert.equal(doc.root.children.length, 0);
+});
+
 // ================= audio =================
+const ANIMAL_NAMES = ['gulls', 'flutter', 'hooves', 'scuttle', 'splashSmall'];
 const NAMES = ['step', 'stepWater', 'jump', 'land', 'hurt', 'splash', 'open', 'pickup1', 'pickup2', 'pickup3', 'lost',
-  'suspicious', 'spotted', 'zap', 'shorted', 'emp', 'extractStart', 'extractDone', 'win', 'lose', 'ui', 'tick'];
+  'suspicious', 'spotted', 'zap', 'shorted', 'emp', 'extractStart', 'extractDone', 'win', 'lose', 'ui', 'tick', ...ANIMAL_NAMES];
 
 class FakeParam {
   constructor(v = 0) { this.value = v; this.target = v; this.calls = []; }
@@ -573,6 +870,64 @@ await test('audio: footsteps are rate-limited', () => {
   from = ctx.created.length;
   audio.play('stepWater');
   assert.ok(ctx.created.length > from, 'a later step plays');
+  audio.dispose();
+});
+
+await test('audio: animal sounds are rate-limited per name and quieter than the player', () => {
+  const audio = createAudio();
+  audio.unlock();
+  const ctx = FakeAudioContext.instances.at(-1);
+  ctx.currentTime = 20;
+  const endVoices = () => { for (const node of ctx.created) if (node.onended) { const f = node.onended; node.onended = null; f(); } };
+  for (const name of ANIMAL_NAMES) {
+    endVoices(); // so the voice cap is not what stops the repeats below
+    let from = ctx.created.length;
+    audio.play(name);
+    const made = ctx.created.slice(from);
+    assert.ok(made.length >= 3, `${name} plays`);
+    const peak = Math.max(...made.filter((n) => n.kind === 'gain').flatMap((g) => g.gain.calls.filter((c) => c[0] === 'lin').map((c) => c[1])));
+    assert.ok(peak <= 0.1, `${name} sits under the player's own sounds (${peak})`);
+    from = ctx.created.length;
+    for (let i = 0; i < 20; i++) audio.play(name);
+    assert.equal(ctx.created.length, from, `${name} cannot stack`);
+  }
+  // one animal sound does not silence a different one, nor the footsteps
+  let from = ctx.created.length;
+  audio.play('step');
+  assert.ok(ctx.created.length > from);
+  ctx.currentTime += 3;
+  for (const name of ANIMAL_NAMES) {
+    endVoices();
+    from = ctx.created.length;
+    audio.play(name);
+    assert.ok(ctx.created.length > from, `${name} plays again later`);
+  }
+  audio.dispose();
+});
+
+await test('audio: evening insects fade in past half tide, duck under water, silent when not running', () => {
+  const audio = createAudio();
+  audio.unlock();
+  const { insects, mix } = audio.nodes;
+  assert.equal(insects.gain.value, 0, 'the layer starts silent');
+  assert.ok(insects.outputs.includes(mix), 'it goes through the same mix, muffle and limiter');
+  audio.setAmbient({ alert: 0, tide: 0.2, swimming: false, running: true });
+  assert.equal(insects.gain.target, 0);
+  audio.setAmbient({ alert: 0, tide: 0.5, swimming: false, running: true });
+  assert.equal(insects.gain.target, 0, 'nothing until the tide passes 0.5');
+  audio.setAmbient({ alert: 0, tide: 0.65, swimming: false, running: true });
+  const mid = insects.gain.target;
+  audio.setAmbient({ alert: 0, tide: 0.8, swimming: false, running: true });
+  const high = insects.gain.target;
+  assert.ok(mid > 0 && high > mid, `it grows with the tide (${mid} -> ${high})`);
+  audio.setAmbient({ alert: 0, tide: 1, swimming: false, running: true });
+  assert.ok(insects.gain.target >= high && insects.gain.target <= 0.15, 'and stays soft at its loudest');
+  audio.setAmbient({ alert: 0, tide: 0.8, swimming: true, running: true });
+  assert.ok(insects.gain.target > 0 && insects.gain.target < high, 'ducked while swimming');
+  assert.ok(audio.nodes.muffle.frequency.target < 1000, 'and muffled with everything else');
+  audio.setAmbient({ alert: 0, tide: 0.8, swimming: false, running: false });
+  assert.equal(insects.gain.target, 0, 'silent when not running');
+  assert.ok(insects.gain.calls.every((c) => c[0] === 'target'), 'it only ever changes smoothly');
   audio.dispose();
 });
 

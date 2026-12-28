@@ -7,23 +7,25 @@ import { createWorld } from './world.js';
 import { createPlayer } from './player.js';
 import { createEnemies } from './enemies.js';
 import { createLoot } from './loot.js';
+import { createAnimals } from './animals.js';
 
 const DROWN_TICK = 0.5;
 const heading = (x, z) => Math.atan2(x, -z); // 0 faces -Z, positive turns right
 
-export function createRun({ scene, camera, input, seed }) {
+export function createRun({ scene, camera, input, seed, look }) {
   const bus = createBus();
   const rng = mulberry32(seed);
   const world = createWorld({ scene, rng, bus });
-  const player = createPlayer({ scene, camera, world, input, bus });
+  const player = createPlayer({ scene, camera, world, input, bus, look });
   const enemies = createEnemies({ scene, world, rng, bus });
   const loot = createLoot({ scene, world, rng, bus });
+  const animals = createAnimals({ scene, world, rng, bus }); // cosmetic: never affects the run
   const forward = new THREE.Vector3();
   let drownClock = 0;
   let lastHurtBy = 'sentry';
 
   const run = {
-    seed, bus, world, player, enemies, loot,
+    seed, bus, world, player, enemies, loot, animals,
     elapsed: 0,
     emp: CFG.EMP.CHARGES,
     outcome: null, // 'extracted' | 'caught' | 'drowned' | 'left'
@@ -40,6 +42,7 @@ export function createRun({ scene, camera, input, seed }) {
       player.update(dt);
       enemies.update(dt, player, t01);
       loot.update(dt, player, input, t01);
+      animals.update(dt, player, t01);
 
       if (input.empPressed && run.emp > 0) {
         run.emp -= 1;
@@ -84,7 +87,7 @@ export function createRun({ scene, camera, input, seed }) {
     },
 
     dispose() {
-      loot.dispose(); enemies.dispose(); player.dispose(); world.dispose();
+      animals.dispose(); loot.dispose(); enemies.dispose(); player.dispose(); world.dispose();
       bus.clear();
     }
   };

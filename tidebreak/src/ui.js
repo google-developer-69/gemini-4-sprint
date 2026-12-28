@@ -1,7 +1,7 @@
-// Tidebreak interface: title, HUD, pause and result screens, flashes and toasts.
+// Tidebreak interface: title, customise, HUD, pause and result screens, flashes and toasts.
 // Browser-only, but importing it in Node is safe: the DOM is only touched inside createUI.
 
-import { CFG, PALETTE, CSS } from './config.js';
+import { CFG, PALETTE, CSS, LOOKS, normaliseLook } from './config.js';
 import { clamp } from './util.js';
 
 const URGENT_SECONDS = 30;       // the clock turns urgent from here down
@@ -73,6 +73,35 @@ const TOUCH_ROWS = [
   ['EMP', `Stuns nearby sentries (${CFG.EMP.CHARGES} charges)`]
 ];
 
+// Customise screen: plain-word headings per LOOKS key (an unknown key falls back to its own name).
+const LOOK_HEADINGS = { body: 'Body', skin: 'Skin', hair: 'Hair', hairColor: 'Hair colour', outfit: 'Outfit', outfitColor: 'Outfit colour' };
+
+// Small hints for the labelled tiles. Purely decorative: a tile whose id has no glyph is a clean text tile.
+const HEAD = '<circle cx="12" cy="13.5" r="5"/>';
+const FILL = 'fill="currentColor" stroke="none"';
+const TEE = '<path d="M9 4 4 7l2 3.5 2-1V20h8V9.5l2 1L20 7l-5-3c-.5 1.6-5.5 1.6-6 0z"/>';
+const LOOK_GLYPHS = {
+  hair: {
+    short: SVG(`${HEAD}<path ${FILL} d="M6.4 13a5.6 5.6 0 0 1 11.2 0c-1.4-1.9-3.2-2.7-5.6-2.7S7.8 11.100 6.400 13z"/>`),
+    buzz: SVG(`${HEAD}<path d="M6.800 12a5.3 5.3 0 0 1 10.400 0" stroke-width="2.6" stroke-dasharray="0.6 1.500" stroke-linecap="butt"/>`),
+    curly: SVG(`${HEAD}<g ${FILL}><circle cx="7" cy="11.5" r="2.100"/><circle cx="8.600" cy="8.500" r="2.200"/><circle cx="12" cy="7.200" r="2.300"/><circle cx="15.400" cy="8.500" r="2.200"/><circle cx="17" cy="11.5" r="2.100"/></g>`),
+    bob: SVG(`${HEAD}<path ${FILL} d="M5.500 18.500V12.500a6.500 6.500 0 0 1 13 0v6h-2.800v-6.300c-2.200 0-4.200-.8-5.300-2.200-.5 1.200-1.300 2-2.100 2.200v6.300z"/>`),
+    long: SVG(`${HEAD}<path ${FILL} d="M5.500 22.500V12.500a6.500 6.500 0 0 1 13 0v10h-2.800V12.200c-2.200 0-4.200-.8-5.300-2.200-.5 1.200-1.300 2-2.100 2.200v10.300z"/>`),
+    ponytail: SVG(`${HEAD}<path ${FILL} d="M6.400 13a5.600 5.600 0 0 1 11.200 0c-1.400-1.900-3.200-2.700-5.600-2.700S7.800 11.100 6.400 13z"/><path d="M17 9.500c3 .4 4.200 3.500 3.200 8.500" stroke-width="2.800"/>`),
+    bun: SVG(`${HEAD}<path ${FILL} d="M6.400 13a5.600 5.600 0 0 1 11.200 0c-1.400-1.900-3.200-2.700-5.600-2.700S7.800 11.100 6.400 13z"/><circle ${FILL} cx="12" cy="5" r="2.700"/>`),
+    mohawk: SVG(`${HEAD}<path ${FILL} d="M10.300 9.800 10.900 2.500h2.200l.6 7.300z"/>`),
+    bald: SVG(`${HEAD}<path d="M9.300 11.200a3.200 3.200 0 0 1 2.200-1.600" stroke-width="1.200"/>`)
+  },
+  outfit: {
+    explorer: SVG(`${TEE}<path d="m10.500 5.200 1.500 2 1.500-2"/><path d="M9.500 11h2v2h-2zM12.500 11h2v2h-2z" stroke-width="1.200"/>`),
+    islander: SVG(`${TEE}<path d="M9.500 14c.9-1 1.700-1 2.500 0s1.700 1 2.500 0" stroke-width="1.300"/>`),
+    diver: SVG('<path d="M10 3.500h4l3 2.500v6l-1.800-.5V21H8.800v-9.500L7 12V6z"/><path d="M12 3.500V14"/><path d="M8.800 16h6.400" stroke-width="1.200"/>'),
+    street: SVG(`${TEE}<path d="M9.200 4.300c.4 3 5.200 3 5.600 0"/><path d="M11.200 7v3M12.800 7v3" stroke-width="1.200"/><path d="M9.800 16.500h4.400V20" stroke-width="1.200"/>`),
+    tactical: SVG('<path d="M9 4 7 6v14h10V6l-2-2-1.500 2.500h-3z"/><path d="M7 10.500h10M7 14.500h10"/><path d="M9.500 16.500h2v2h-2z" stroke-width="1.200"/>'),
+    drifter: SVG('<path d="M9 3 4.500 6.500l1.800 3L8 8.700V22h3V8l1-2.500L13 8v14h3V8.700l1.700.8 1.800-3L15 3l-3 2.500z"/>')
+  }
+};
+
 export function createUI(rootElement) {
   const doc = (rootElement && rootElement.ownerDocument) || globalThis.document;
   const win = (doc && doc.defaultView) || globalThis.window || null;
@@ -92,7 +121,9 @@ export function createUI(rootElement) {
   let mode = 'none';
   let shownAt = 0;
   let lastFire = 0;
-  const cb = { start: null, resume: null, restart: null, again: null };
+  const cb = { start: null, customize: null, resume: null, restart: null, again: null, change: null, done: null };
+  const down = new Set();  // activation keys physically held right now
+  const held = new Set();  // keys that were already held when the current screen appeared
   const listeners = [];
   const timers = new Set();
   const flashTimers = Object.create(null);
@@ -258,7 +289,8 @@ export function createUI(rootElement) {
   const startBtn = button('Start run', 'tb-btn tb-btn-primary');
   const startHint = el('span', 'tb-btn-hint tb-kbd-hint');
   add(startHint, el('span', null, 'or press'), key('Enter'));
-  const startBar = add(el('div', 'tb-startbar'), startBtn, startHint);
+  const customBtn = button('Customise', 'tb-btn tb-btn-secondary tb-hide');
+  const startBar = add(el('div', 'tb-startbar'), startBtn, customBtn, startHint);
   add(title, add(el('div', 'tb-title-inner'), add(el('header', 'tb-masthead'), logo, tagline, pitch, bestLine), how, startBar));
 
   // ================= pause =================
@@ -298,7 +330,75 @@ export function createUI(rootElement) {
     resNote, stats,
     add(el('div', 'tb-btn-row'), againBtn, againHint)));
 
-  add(wrap, hud, flashLayer, toasts, mutedBadge, title, pause, result);
+  // ================= customise =================
+  // Not a .tb-screen: it has no backdrop, and only the panel takes pointer input, so the live
+  // 3D character stays visible and untouched in the rest of the window.
+  const custom = el('div', 'tb-custom tb-hide');
+  const cPanel = el('section', 'tb-custom-panel');
+  cPanel.setAttribute('role', 'dialog');
+  cPanel.setAttribute('aria-label', 'Customise your runner');
+  const cBody = el('div', 'tb-custom-body');
+  const groups = [];
+  let look = normaliseLook(null);
+  for (const lookKey of Object.keys(LOOKS)) {
+    const list = LOOKS[lookKey];
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const kind = list[0].primary != null ? 'duo' : list[0].color != null ? 'swatch' : list.length === 2 ? 'seg' : 'tile';
+    const heading = LOOK_HEADINGS[lookKey] || lookKey;
+    const groupEl = el('div', 'tb-cgroup');
+    groupEl.setAttribute('role', 'radiogroup');
+    groupEl.setAttribute('aria-label', heading);
+    groupEl.setAttribute('data-key', lookKey);
+    const current = el('span', 'tb-cval', '');
+    const opts = el('div', `tb-copts tb-copts-${kind}`);
+    const group = { key: lookKey, list, current, buttons: [] };
+    list.forEach((entry, i) => {
+      const b = button(null, `tb-copt tb-copt-${kind}`);
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', 'false');
+      b.setAttribute('tabindex', '-1');
+      b.setAttribute('data-id', entry.id);
+      b.setAttribute('title', entry.label);
+      if (kind === 'swatch' || kind === 'duo') {
+        b.setAttribute('aria-label', entry.label);
+        b.style.setProperty('--sw', hex(kind === 'duo' ? entry.primary : entry.color));
+        if (kind === 'duo') b.style.setProperty('--sw2', hex(entry.secondary));
+      } else {
+        const glyph = LOOK_GLYPHS[lookKey] && LOOK_GLYPHS[lookKey][entry.id];
+        if (glyph) { const g = el('span', 'tb-cglyph'); g.setAttribute('aria-hidden', 'true'); g.innerHTML = glyph; b.appendChild(g); }
+        b.appendChild(el('span', 'tb-copt-label', entry.label));
+      }
+      listen(b, 'click', () => { if (mode === 'customize') choose(lookKey, entry.id); });
+      listen(b, 'keydown', (e) => {
+        if (mode !== 'customize' || e.altKey || e.ctrlKey || e.metaKey) return;
+        const last = list.length - 1;
+        let to = -1;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') to = i === last ? 0 : i + 1;
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') to = i === 0 ? last : i - 1;
+        else if (e.key === 'Home') to = 0;
+        else if (e.key === 'End') to = last;
+        if (to < 0) return;
+        if (e.preventDefault) e.preventDefault();
+        choose(lookKey, list[to].id);
+        try { group.buttons[to].focus(); } catch { /* focus is a nicety */ }
+      });
+      group.buttons.push(b);
+      opts.appendChild(b);
+    });
+    groups.push(group);
+    add(cBody, add(groupEl, add(el('div', 'tb-chead'), el('span', 'tb-label', heading), current), opts));
+  }
+  const randomBtn = button('Randomise', 'tb-btn');
+  const doneBtn = button('Done', 'tb-btn tb-btn-primary');
+  add(cPanel,
+    add(el('header', 'tb-custom-top'), el('h2', 'tb-custom-head', 'CUSTOMISE'), el('p', 'tb-custom-sub', 'Changes show on your runner straight away.')),
+    cBody,
+    add(el('div', 'tb-custom-foot'), randomBtn, doneBtn));
+  const cCaption = el('div', 'tb-custom-caption', 'YOUR RUNNER');
+  cCaption.setAttribute('aria-hidden', 'true');
+  add(custom, cPanel, cCaption);
+
+  add(wrap, hud, flashLayer, toasts, mutedBadge, title, custom, pause, result);
   rootElement.appendChild(wrap);
 
   // ================= behaviour =================
@@ -315,7 +415,10 @@ export function createUI(rootElement) {
     mode = next;
     shownAt = now();
     lastFire = 0;
+    held.clear();
+    for (const k of down) held.add(k);
     setClass('m:title', title, 'tb-hide', next !== 'title');
+    setClass('m:custom', custom, 'tb-hide', next !== 'customize');
     setClass('m:hud', hud, 'tb-hide', next !== 'hud' && next !== 'pause');
     setClass('m:dim', hud, 'tb-dimmed', next === 'pause');
     setClass('m:pause', pause, 'tb-hide', next !== 'pause');
@@ -324,14 +427,70 @@ export function createUI(rootElement) {
   const setTouch = (on) => setClass('touch', wrap, 'tb-touch', !!on);
   const focus = (node) => { try { node.focus({ preventScroll: true }); } catch { /* focus is a nicety */ } };
 
-  listen(startBtn, 'click', () => { if (mode === 'title') fire(cb.start); });
-  listen(resumeBtn, 'click', () => { if (mode === 'pause') fire(cb.resume); });
-  listen(restartBtn, 'click', () => { if (mode === 'pause') fire(cb.restart); });
-  listen(againBtn, 'click', () => { if (mode === 'result' && resultReady()) fire(cb.again); });
+  // ---- customise behaviour ----
+  function renderLook() {
+    for (const g of groups) {
+      let label = '';
+      g.list.forEach((entry, i) => {
+        const on = entry.id === look[g.key];
+        if (on) label = entry.label;
+        setAttr(`c:${g.key}:${i}`, g.buttons[i], 'aria-checked', on ? 'true' : 'false');
+        setAttr(`ct:${g.key}:${i}`, g.buttons[i], 'tabindex', on ? '0' : '-1');
+      });
+      setText(`cv:${g.key}`, g.current, label);
+    }
+  }
+  function changed(next) {
+    look = next;
+    renderLook();
+    if (typeof cb.change === 'function') cb.change({ ...look });
+  }
+  function choose(lookKey, id) {
+    if (dead || look[lookKey] === id) return;
+    const next = normaliseLook({ ...look, [lookKey]: id });
+    if (next[lookKey] === id) changed(next);
+  }
+  function randomise() {
+    if (dead) return;
+    const pick = (g) => g.list[Math.floor(Math.random() * g.list.length) % g.list.length].id;
+    const next = { ...look };
+    for (const g of groups) next[g.key] = pick(g);
+    if (groups.every((g) => next[g.key] === look[g.key])) {
+      const g = groups.find((x) => x.list.length > 1);
+      if (g) next[g.key] = g.list[(g.list.findIndex((o) => o.id === look[g.key]) + 1) % g.list.length].id;
+    }
+    changed(normaliseLook(next));
+  }
+  const finish = () => fire(() => { if (typeof cb.done === 'function') cb.done({ ...look }); });
+
+  // A key held since the previous screen makes the browser click the newly focused button over
+  // and over (Enter auto-repeat). Those clicks carry detail 0; a pointer click never does.
+  const carried = (e) => held.size > 0 && !!e && e.detail === 0;
+  const keyId = (e) => (e.key === 'Enter' ? 'enter' : e.key === ' ' || e.code === 'Space' ? 'space' : e.key === 'Escape' || e.key === 'Esc' ? 'esc' : '');
+
+  listen(startBtn, 'click', (e) => { if (mode === 'title' && !carried(e)) fire(cb.start); });
+  listen(customBtn, 'click', (e) => { if (mode === 'title' && !carried(e)) fire(cb.customize); });
+  listen(resumeBtn, 'click', (e) => { if (mode === 'pause' && !carried(e)) fire(cb.resume); });
+  listen(restartBtn, 'click', (e) => { if (mode === 'pause' && !carried(e)) fire(cb.restart); });
+  listen(againBtn, 'click', (e) => { if (mode === 'result' && !carried(e) && resultReady()) fire(cb.again); });
+  listen(randomBtn, 'click', (e) => { if (mode === 'customize' && !carried(e)) randomise(); });
+  listen(doneBtn, 'click', (e) => { if (mode === 'customize' && !carried(e)) finish(); });
+  listen(win, 'keyup', (e) => { const id = keyId(e); if (id) { down.delete(id); held.delete(id); } });
+  listen(win, 'blur', () => { down.clear(); held.clear(); });
   listen(win, 'keydown', (e) => {
-    if (dead || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key !== 'Enter' && e.key !== ' ' && e.code !== 'Space') return;
+    if (dead) return;
+    const id = keyId(e);
+    if (!id) return;
+    down.add(id);
+    if (e.repeat) return;
+    held.delete(id); // a fresh press: the earlier one has ended even if its keyup never arrived
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (id === 'esc') {
+      if (mode === 'customize') { if (e.preventDefault) e.preventDefault(); finish(); }
+      return;
+    }
     if (mode === 'title') {
+      if (e.target && e.target === customBtn) return; // the button's own click opens the customise screen
       if (e.preventDefault) e.preventDefault();
       fire(cb.start);
     } else if (mode === 'result') {
@@ -340,9 +499,11 @@ export function createUI(rootElement) {
     }
   });
 
-  function showTitle({ best = 0, onStart } = {}) {
+  function showTitle({ best = 0, onStart, onCustomize } = {}) {
     if (dead) return;
     cb.start = onStart;
+    cb.customize = typeof onCustomize === 'function' ? onCustomize : null;
+    setClass('t:custom', customBtn, 'tb-hide', !cb.customize);
     const coarse = !!(win && typeof win.matchMedia === 'function' && win.matchMedia('(pointer: coarse)').matches);
     setTouch(coarse || cache.touch === true);
     const hasBest = best > 0;
@@ -350,6 +511,18 @@ export function createUI(rootElement) {
     if (hasBest) setText('t:bestNum', bestNum, formatValue(best));
     setMode('title');
     focus(startBtn);
+  }
+
+  function showCustomize({ look: initial, onChange, onDone } = {}) {
+    if (dead) return;
+    cb.change = onChange;
+    cb.done = onDone;
+    look = normaliseLook(initial);
+    renderLook();
+    setMode('customize');
+    cBody.scrollTop = 0;
+    const first = groups[0] && groups[0].buttons[groups[0].list.findIndex((o) => o.id === look[groups[0].key])];
+    focus(first || doneBtn);
   }
 
   function showHUD() {
@@ -503,9 +676,11 @@ export function createUI(rootElement) {
     for (const id of timers) clearTimeout(id);
     timers.clear();
     liveToasts.length = 0;
-    cb.start = cb.resume = cb.restart = cb.again = null;
+    cb.start = cb.customize = cb.resume = cb.restart = cb.again = cb.change = cb.done = null;
+    down.clear();
+    held.clear();
     wrap.remove();
   }
 
-  return { showTitle, showHUD, showPause, showResult, update, flash, toast, setMuted, dispose };
+  return { showTitle, showCustomize, showHUD, showPause, showResult, update, flash, toast, setMuted, dispose };
 }

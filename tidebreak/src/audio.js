@@ -7,7 +7,12 @@ const MASTER_LEVEL = 0.8;
 const SMOOTH = 0.35;          // seconds, ambient parameter smoothing
 const MUTE_SMOOTH = 0.03;
 const STEP_GAP = 0.12;        // seconds between footsteps, so they cannot stack
+// Minimum seconds between two plays of the same animal sound, so a startled flock cannot stack.
+const ANIMAL_GAP = { gulls: 2.5, flutter: 0.6, hooves: 0.8, scuttle: 0.35, splashSmall: 0.25 };
 const MAX_VOICES = 28;
+const INSECT_FROM = 0.5;      // tide at which the evening insects start to fade in
+const INSECT_SPAN = 0.35;     // ...and how much further until they are at full level
+const INSECT_LEVEL = 0.12;    // narrow-band, so this is far quieter than it reads
 const OPEN_HZ = 18000;        // muffle filter when not swimming
 const SWIM_HZ = 520;
 
@@ -17,6 +22,7 @@ export function createAudio() {
   let muted = false;
   let voices = 0;
   let lastStep = -1;
+  const lastAnimal = Object.create(null);
   let noiseBuf = null;
   let n = null;               // long-lived nodes
   const loops = [];           // sources to stop on dispose
@@ -90,7 +96,22 @@ export function createAudio() {
     const tremoloOsc = loopOsc('sine', 2);
     tremoloOsc.connect(tremolo); tremolo.connect(drone.gain);
 
-    n = { master, limiter, muffle, mix, sea, swell, wind, drone, droneFilter, droneA, droneB, tremolo, tremoloOsc };
+    // evening insects: a narrow band of hiss plus a faint high tone, chopped into chirps that
+    // come and go in slow phrases
+    const insects = gainNode(0);
+    const chirp = gainNode(0.5);
+    const chirpDepth = gainNode(0.5);
+    loopOsc('sine', 17).connect(chirpDepth); chirpDepth.connect(chirp.gain);
+    const phrase = gainNode(0.6);
+    const phraseDepth = gainNode(0.4);
+    loopOsc('sine', 0.45).connect(phraseDepth); phraseDepth.connect(phrase.gain);
+    const insectFilter = filterNode('bandpass', 4600, 9);
+    loopNoise().connect(insectFilter); insectFilter.connect(chirp);
+    const insectTone = gainNode(0.1);
+    loopOsc('sine', 4150).connect(insectTone); insectTone.connect(chirp);
+    chirp.connect(phrase); phrase.connect(insects); insects.connect(mix);
+
+    n = { master, limiter, muffle, mix, sea, swell, wind, drone, droneFilter, droneA, droneB, tremolo, tremoloOsc, insects };
     amb = { key: '' };
   }
 
@@ -260,6 +281,45 @@ export function createAudio() {
     },
     tick(out, t) {
       tone(out, t, { f: 1000, dur: 0.04, vol: 0.045, attack: 0.001 });
+    },
+    // ---- animals ----
+    gulls(out, t) {
+      // two or three overlapping cries, each a quick rise and a longer falling wail
+      const cries = Math.random() < 0.5 ? 2 : 3;
+      for (let i = 0; i < cries; i++) {
+        const at = t + i * 0.24 * jitter(0.25);
+        const top = 1500 * jitter(0.12);
+        const vol = 0.05 * (1 - i * 0.22);
+        tone(out, at, { type: 'sawtooth', f: top * 0.62, f2: top, dur: 0.09, vol: vol * 0.8, lp: 3200, attack: 0.02 });
+        tone(out, at + 0.08, { type: 'sawtooth', f: top, f2: top * 0.58, dur: 0.34, vol, lp: 3000, attack: 0.02 });
+      }
+    },
+    flutter(out, t) {
+      // a burst of wing beats that speeds up and thins out as the bird gets away
+      let at = t;
+      for (let i = 0; i < 7; i++) {
+        noise(out, at, { type: 'bandpass', f: 1500 * jitter(0.2), f2: 700, q: 0.8, dur: 0.05, vol: 0.07 * (1 - i / 9), attack: 0.006 });
+        at += 0.075 - i * 0.005;
+      }
+    },
+    hooves(out, t) {
+      // a short canter (paired thuds) fading into the distance
+      for (let i = 0; i < 6; i++) {
+        const at = t + Math.floor(i / 2) * 0.3 + (i % 2) * 0.11;
+        const fade = 1 - i / 7;
+        tone(out, at, { f: 105 * jitter(0.08), f2: 52, dur: 0.1, vol: 0.085 * fade, attack: 0.004 });
+        if (i % 2 === 0) noise(out, at, { f: 300, dur: 0.07, vol: 0.04 * fade });
+      }
+    },
+    scuttle(out, t) {
+      // tiny rapid clicks: claws on rock
+      for (let i = 0; i < 8; i++) {
+        noise(out, t + i * 0.034 * jitter(0.3), { type: 'bandpass', f: 4300 * jitter(0.15), q: 2.5, dur: 0.018, vol: 0.04, attack: 0.001 });
+      }
+    },
+    splashSmall(out, t) {
+      tone(out, t, { f: 480, f2: 900, dur: 0.06, vol: 0.035, attack: 0.003 });
+      noise(out, t + 0.01, { type: 'bandpass', f: 3200, f2: 900, q: 0.7, dur: 0.22, vol: 0.07, attack: 0.008 });
     }
   };
 
@@ -271,6 +331,9 @@ export function createAudio() {
     if (name === 'step' || name === 'stepWater') {
       if (lastStep >= 0 && t - lastStep < STEP_GAP) return;
       lastStep = t;
+    } else if (Object.prototype.hasOwnProperty.call(ANIMAL_GAP, name)) {
+      if (lastAnimal[name] != null && t - lastAnimal[name] < ANIMAL_GAP[name]) return;
+      lastAnimal[name] = t;
     }
     const volume = clamp(opts && typeof opts.volume === 'number' ? opts.volume : 1, 0, 2);
     if (volume <= 0) return;
@@ -303,6 +366,8 @@ export function createAudio() {
     to(n.droneB.frequency, 82.5 * (1 + 0.34 * a));
     to(n.droneFilter.frequency, 160 + 420 * a);
     to(n.tremoloOsc.frequency, 2 + 5 * a);
+    const dusk = clamp((td - INSECT_FROM) / INSECT_SPAN, 0, 1);
+    to(n.insects.gain, running ? INSECT_LEVEL * dusk * dusk * (swimming ? 0.25 : 1) : 0, SMOOTH * 2);
     to(n.muffle.frequency, swimming ? SWIM_HZ : OPEN_HZ, 0.12);
   }
 

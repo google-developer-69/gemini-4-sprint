@@ -55,6 +55,10 @@ function flood(world, sx, sz, blocked = () => false) {
   return (x, z) => seen[(Math.round(z) + R) * S + Math.round(x) + R] === 1;
 }
 
+// Layout of the first version of the world for seeds 7 and 11, captured before the realism pass.
+// The look may change; where the player spawns, extracts, loots and where sentries walk may not.
+const BASELINE = {"7":{"spawn":{"x":0,"z":114,"yaw":0},"extraction":{"x":0,"z":131,"r":5},"obstacles":249,"lootSpots":[{"x":94.6,"z":42,"tier":1},{"x":42.59,"z":76.72,"tier":1},{"x":-45.24,"z":79.53,"tier":1},{"x":-77.4,"z":45.92,"tier":1},{"x":-91.13,"z":-27.72,"tier":1},{"x":-48.59,"z":-91.39,"tier":1},{"x":26.15,"z":-93.15,"tier":1},{"x":72.76,"z":-43.46,"tier":1},{"x":31.56,"z":37.15,"tier":2},{"x":-42.05,"z":41.74,"tier":2},{"x":-35.15,"z":-21.59,"tier":2},{"x":6.22,"z":-68.72,"tier":2},{"x":41.2,"z":-2.09,"tier":2},{"x":4.02,"z":-9.38,"tier":3},{"x":0.62,"z":-3.41,"tier":3},{"x":-3.68,"z":-10.08,"tier":3}],"patrolRoutes":[[{"x":6.12,"z":-4.21},{"x":-1.71,"z":-1.01},{"x":-7.18,"z":-7.46},{"x":-2.73,"z":-14.66},{"x":5.49,"z":-12.66}],[{"x":-8.76,"z":-25.12},{"x":-15.79,"z":-41.76},{"x":-7.24,"z":-44.56},{"x":-3.06,"z":-26.99}],[{"x":-29.3,"z":-0.65},{"x":-35.89,"z":0.54},{"x":-39.6,"z":-7.84},{"x":-33.09,"z":-15.77},{"x":-25.1,"z":-10.29}],[{"x":30.76,"z":-15.47},{"x":39.79,"z":-13.43},{"x":36.02,"z":-0.67},{"x":25.58,"z":-6.02}],[{"x":-22.86,"z":-23.96},{"x":-27.41,"z":-15.7},{"x":-39.15,"z":-19.94},{"x":-32.69,"z":-30.74}],[{"x":38.74,"z":-6.73},{"x":48.79,"z":-10.17},{"x":51.91,"z":0.14},{"x":43.87,"z":3.79}],[{"x":43.5,"z":36.58},{"x":40.45,"z":44.1},{"x":27.59,"z":40.17},{"x":35.19,"z":30.53}],[{"x":20.74,"z":-95.78},{"x":31.66,"z":-90.73},{"x":27.32,"z":-79.25},{"x":18.07,"z":-83.24}]]},"11":{"spawn":{"x":0,"z":114,"yaw":0},"extraction":{"x":0,"z":131,"r":5},"obstacles":251,"lootSpots":[{"x":77.91,"z":37.01,"tier":1},{"x":38.74,"z":91.1,"tier":1},{"x":-33.89,"z":91.42,"tier":1},{"x":-81.5,"z":25.85,"tier":1},{"x":-87.39,"z":-21.5,"tier":1},{"x":-37.19,"z":-78.65,"tier":1},{"x":37.96,"z":-82.43,"tier":1},{"x":93.1,"z":-33.66,"tier":1},{"x":-43.84,"z":15.49,"tier":2},{"x":-39.22,"z":-47.37,"tier":2},{"x":17.71,"z":-33.06,"tier":2},{"x":69.35,"z":-7.47,"tier":2},{"x":-14.38,"z":49.71,"tier":2},{"x":2.33,"z":-4.01,"tier":3},{"x":-4.87,"z":-7.51,"tier":3},{"x":2.36,"z":-11.68,"tier":3}],"patrolRoutes":[[{"x":4.22,"z":-13.83},{"x":6.85,"z":-5.79},{"x":0.01,"z":-0.8},{"x":-6.84,"z":-5.76},{"x":-4.24,"z":-13.82}],[{"x":-9.24,"z":-24.87},{"x":-16.73,"z":-41.31},{"x":-8.26,"z":-44.35},{"x":-3.59,"z":-26.9}],[{"x":-25.29,"z":8.11},{"x":-32.41,"z":12.07},{"x":-38.14,"z":2.87},{"x":-33.56,"z":-2.64},{"x":-25.66,"z":-2.47}],[{"x":23.81,"z":-17.73},{"x":27.31,"z":-26.77},{"x":37.32,"z":-22.17},{"x":36.15,"z":-14.25}],[{"x":8.23,"z":-31.98},{"x":9.24,"z":-42.3},{"x":21.25,"z":-39.64},{"x":18.86,"z":-30.55}],[{"x":-50.49,"z":9.55},{"x":-41.45,"z":3.84},{"x":-36.27,"z":15.91},{"x":-46.64,"z":19.04}],[{"x":-25.63,"z":50.62},{"x":-17.85,"z":38.99},{"x":-11.09,"z":48.28},{"x":-15.5,"z":55.66}],[{"x":29.35,"z":-71.97},{"x":29,"z":-83.73},{"x":38.23,"z":-85.23},{"x":42.4,"z":-71.94}]]}};
+
 const { ctx, world } = build(7);
 const peak = findPeak(world);
 
@@ -159,6 +163,66 @@ check('obstacles are sane circles and keep off the walkway', () => {
   for (const o of world.obstacles) {
     assert.ok(Number.isFinite(o.x) && Number.isFinite(o.z) && o.r > 0.1 && o.r < 3);
     assert.ok(!(Math.abs(o.x) < 2.6 && o.z > 46), 'nothing solid on the causeway, dock or pontoon');
+  }
+});
+
+check('layout is unchanged from the first version for seeds 7 and 11', () => {
+  for (const seed of [7, 11]) {
+    const w = seed === 7 ? world : build(seed).world, was = BASELINE[seed];
+    assert.deepEqual(w.spawn, was.spawn, `seed ${seed}: spawn`);
+    assert.deepEqual(w.extraction, was.extraction, `seed ${seed}: extraction`);
+    assert.deepEqual(w.lootSpots, was.lootSpots, `seed ${seed}: loot spots`);
+    assert.deepEqual(w.patrolRoutes, was.patrolRoutes, `seed ${seed}: patrol routes`);
+    assert.equal(w.obstacles.length, was.obstacles, `seed ${seed}: obstacle count`);
+    if (w !== world) w.dispose();
+  }
+});
+
+/** Habitat guarantees from the version 2 contract, for any world at low tide. */
+function checkHabitats(w, label) {
+  const hb = w.habitats;
+  assert.ok(hb && Array.isArray(hb.shore) && Array.isArray(hb.meadow) && Array.isArray(hb.perches), `${label}: habitats shape`);
+  assert.ok(hb.shore.length >= 8, `${label}: shore points ${hb.shore.length}`);
+  assert.ok(hb.meadow.length >= 8, `${label}: meadow points ${hb.meadow.length}`);
+  assert.ok(hb.perches.length >= 6, `${label}: perches ${hb.perches.length}`);
+  for (const p of hb.shore) {
+    const h = w.heightAt(p.x, p.z);
+    assert.ok(h > CFG.SEA_START + 0.3 && h < CFG.SEA_START + 3, `${label}: shore point on the beach band, dry at the start (${h})`);
+    assert.ok(Math.hypot(p.x, p.z) < CFG.ISLAND_RADIUS + 8 && !(Math.abs(p.x) < 7 && p.z > 46), `${label}: shore point on the island, off the walkway`);
+    assert.ok(!inObstacle(w, p.x, p.z, 0.5), `${label}: shore point clear of obstacles`);
+  }
+  for (const p of hb.meadow) {
+    const h = w.heightAt(p.x, p.z);
+    assert.ok(h > CFG.SEA_END + 0.5 && h < CFG.PEAK_HEIGHT - 8, `${label}: meadow point on the upper plateau, never floods (${h})`);
+    assert.ok(!inObstacle(w, p.x, p.z, 1.5), `${label}: meadow point clear of obstacles`);
+    assert.ok(!(Math.abs(p.x) < 7 && p.z > 46), `${label}: meadow point off the walkway`);
+  }
+  for (const p of hb.perches) {
+    assert.ok(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z), `${label}: perch is finite`);
+    assert.ok(p.y > w.heightAt(p.x, p.z) - 0.01 && p.y < CFG.PEAK_HEIGHT + 12, `${label}: perch height ${p.y} is above the ground`);
+    assert.ok(inObstacle(w, p.x, p.z, 0.05), `${label}: perch sits on something solid`);
+  }
+  const spread = new Set(hb.shore.map((p) => Math.floor(((Math.atan2(p.z, p.x) + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 2))));
+  assert.ok(spread.size >= 3, `${label}: shore points on ${spread.size} of 4 sides`);
+}
+
+check('habitats: shore, meadow and perches for the animals', () => {
+  checkHabitats(world, 'seed 7');
+  assert.deepEqual(build(7).world.habitats, world.habitats, 'same seed, same habitats');
+});
+
+check('nothing solid on a route, a loot spot, a habitat point or the walkway', () => {
+  for (const seed of [7, 11, 5]) {
+    const w = seed === 7 ? world : build(seed).world;
+    for (const route of w.patrolRoutes) route.forEach((p, i) => {
+      const q = route[(i + 1) % route.length], n = Math.ceil(Math.hypot(q.x - p.x, q.z - p.z) * 4);
+      for (let k = 0; k <= n; k++) assert.ok(!inObstacle(w, p.x + (q.x - p.x) * k / n, p.z + (q.z - p.z) * k / n), `seed ${seed}: route segment is open`);
+    });
+    for (const s of w.lootSpots) assert.ok(!inObstacle(w, s.x, s.z, 1), `seed ${seed}: loot spot is open`);
+    for (const p of [...w.habitats.shore, ...w.habitats.meadow]) assert.ok(!inObstacle(w, p.x, p.z, 0.5), `seed ${seed}: habitat point is open`);
+    for (let z = 46; z <= 137; z += 0.25) for (let x = -2.5; x <= 2.5; x += 0.25) assert.ok(!inObstacle(w, x, z), `seed ${seed}: walkway cell ${x}, ${z} is open`);
+    for (let z = 125.5; z <= 136.5; z += 0.25) for (let x = -5.5; x <= 5.5; x += 0.25) assert.ok(!inObstacle(w, x, z), `seed ${seed}: pontoon cell ${x}, ${z} is open`);
+    if (w !== world) w.dispose();
   }
 });
 
@@ -274,6 +338,8 @@ check('other seeds keep every guarantee', () => {
     for (let a = 0; a < 6.28; a += 0.05) assert.ok(w.heightAt(Math.cos(a) * 121, Math.sin(a) * 121) < CFG.SEA_START || Math.abs(Math.cos(a) * 121) < 6.5, `seed ${seed}: shore`);
     const low = flood(w, w.spawn.x, w.spawn.z);
     for (const s of w.lootSpots) assert.ok(low(s.x, s.z), `seed ${seed}: spawn to tier ${s.tier} spot`);
+    checkHabitats(w, `seed ${seed}`);
+    for (const p of [...w.habitats.shore, ...w.habitats.meadow]) assert.ok(low(p.x, p.z), `seed ${seed}: habitat point reachable on foot`);
     w.update(1 / 60, 1);
     assert.ok(flood(w, w.extraction.x, w.extraction.z)(pk.x, pk.z), `seed ${seed}: pontoon to peak at full tide`);
     w.dispose();
@@ -289,40 +355,91 @@ check('update is cheap enough and heightAt is fast', () => {
   for (let i = 0; i < 1e6; i++) sum += world.heightAt((i % 300) - 150, ((i * 7) % 300) - 150);
   const perMillion = performance.now() - t0;
   assert.ok(Number.isFinite(sum));
-  assert.ok(perFrame < 4, `update takes ${perFrame.toFixed(2)} ms`);
+  assert.ok(perFrame < 1, `update takes ${perFrame.toFixed(2)} ms`);
   assert.ok(perMillion < 400, `1e6 heightAt calls take ${perMillion.toFixed(0)} ms`);
   console.log(`    update ${perFrame.toFixed(3)} ms/frame, heightAt ${(perMillion / 1000).toFixed(3)} us/call`);
 });
 
-const facts = (() => {
-  let meshes = 0, tris = 0;
-  ctx.scene.traverse((o) => {
-    if (!o.isMesh) return;
-    meshes += 1;
-    const g = o.geometry, n = (g.index ? g.index.count : g.attributes.position.count) / 3;
-    tris += n * (o.isInstancedMesh ? o.count : 1);
+/** What one frame costs: every mesh or point cloud is a draw call; shadow casters are drawn once more into the shadow map. */
+function sceneFacts(scene) {
+  const f = { drawCalls: 0, tris: 0, casters: 0, casterTris: 0, shadowLights: 0, lights: 0, textures: 0 };
+  scene.traverse((o) => {
+    if (o.isLight) { f.lights += 1; if (o.castShadow) f.shadowLights += 1; }
+    if (!o.isMesh && !o.isPoints) return;
+    f.drawCalls += 1;
+    const g = o.geometry, n = o.isPoints ? 0 : (g.index ? g.index.count : g.attributes.position.count) / 3, t = n * (o.isInstancedMesh ? o.count : 1);
+    f.tris += t;
+    if (o.castShadow) { f.casters += 1; f.casterTris += t; }
+    for (const key of ['map', 'normalMap']) if (o.material[key]) { f.textures += 1; assert.ok(o.material[key].isDataTexture, 'textures are data textures, not canvases'); }
+    for (const name of ['position', 'normal', 'color']) {
+      const a = g.attributes[name];
+      if (a) for (let i = 0; i < a.array.length; i += 97) assert.ok(Number.isFinite(a.array[i]), `${name} attribute is finite`);
+    }
   });
-  return { meshes, tris: Math.round(tris), shadowLights: 0 };
-})();
-ctx.scene.traverse((o) => { if (o.isLight && o.castShadow) facts.shadowLights += 1; });
+  f.tris = Math.round(f.tris); f.casterTris = Math.round(f.casterTris);
+  return f;
+}
+const facts = sceneFacts(ctx.scene);
 
-check('budget: few draw calls, one shadow light, 2048 shadow map', () => {
-  assert.ok(facts.meshes <= 24, `meshes: ${facts.meshes}`);
-  assert.ok(facts.tris < 260000, `triangles: ${facts.tris}`);
+check('budget: at most 60 draw calls and 300k triangles, one shadow light, 2048 shadow map', () => {
+  assert.ok(facts.drawCalls <= 60, `draw calls: ${facts.drawCalls}`);
+  assert.ok(facts.tris <= 300000, `triangles: ${facts.tris}`);
+  assert.ok(facts.casters <= 20 && facts.casterTris <= 150000, `shadow pass: ${facts.casters} casters, ${facts.casterTris} triangles`);
   assert.equal(facts.shadowLights, 1);
+  assert.ok(facts.lights >= 2 && facts.lights <= 4, `lights: ${facts.lights}`);
   ctx.scene.traverse((o) => { if (o.isLight && o.castShadow) assert.equal(o.shadow.mapSize.x, 2048); });
+  for (const seed of [11, 3]) {                       // the budget holds for other islands too
+    const other = build(seed), f = sceneFacts(other.ctx.scene);
+    assert.ok(f.drawCalls <= 60 && f.tris <= 300000 && f.shadowLights === 1, `seed ${seed}: ${f.drawCalls} draw calls, ${f.tris} triangles`);
+    other.world.dispose();
+  }
 });
 
-check('dispose leaves the scene empty', () => {
+check('builds in Node with no document or window, textures included', () => {
+  assert.equal(typeof document, 'undefined');
+  assert.equal(typeof window, 'undefined');
+  assert.ok(facts.textures >= 4, `procedural textures in use: ${facts.textures}`);
+});
+
+check('the light keeps shaded faces readable from dusk to blue hour', () => {
+  const lum = (c) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  const levels = (w, scene, t01) => {
+    w.update(0, t01);
+    let sun = 0, ambient = 0;
+    scene.traverse((o) => {
+      if (o.isHemisphereLight) ambient += o.intensity * (lum(o.color) + lum(o.groundColor)) / 2;
+      else if (o.isDirectionalLight && o.castShadow) sun += o.intensity * lum(o.color);
+      else if (o.isDirectionalLight) ambient += o.intensity * lum(o.color) * 0.5;
+    });
+    return { sun, ambient };
+  };
+  const fresh = build(7);
+  for (const t01 of [0, 0.5, 1]) {
+    const l = levels(fresh.world, fresh.ctx.scene, t01);
+    assert.ok(l.ambient / Math.PI > 0.22, `t01 ${t01}: a face turned from the sun still gets ${(l.ambient / Math.PI).toFixed(2)} of its colour`);
+    assert.ok((l.sun + l.ambient) / Math.PI < 1.25, `t01 ${t01}: sunlit faces are not blown out (${((l.sun + l.ambient) / Math.PI).toFixed(2)})`);
+    assert.ok(l.sun > l.ambient * 0.5, `t01 ${t01}: the sun still shapes the scene`);
+  }
+  fresh.world.dispose();
+});
+
+check('dispose leaves the scene empty, and a rebuild after it is complete', () => {
   world.dispose();
   assert.equal(countObjects(ctx.scene), 0);
   assert.equal(ctx.scene.fog, null);
   assert.equal(ctx.scene.background, null);
+  const again = build(7), f = sceneFacts(again.ctx.scene);
+  assert.equal(f.drawCalls, facts.drawCalls, 'same draw calls on a rebuild');
+  assert.equal(f.tris, facts.tris, 'same triangles on a rebuild');
+  assert.equal(f.textures, facts.textures, 'shared textures survive a dispose');
+  again.world.dispose();
+  assert.equal(countObjects(again.ctx.scene), 0);
 });
 
 console.log(`\nworld: ${passed} checks passed`);
 console.log(JSON.stringify({
   spawn: world.spawn, extraction: world.extraction, peak: { x: peak.x, z: peak.z, y: +peak.y.toFixed(2) },
   loot: [1, 2, 3].map((t) => world.lootSpots.filter((s) => s.tier === t).length), routes: world.patrolRoutes.length,
-  routePoints: world.patrolRoutes.map((r) => r.length), obstacles: world.obstacles.length, ...facts
+  routePoints: world.patrolRoutes.map((r) => r.length), obstacles: world.obstacles.length,
+  habitats: { shore: world.habitats.shore.length, meadow: world.habitats.meadow.length, perches: world.habitats.perches.length }, ...facts
 }));

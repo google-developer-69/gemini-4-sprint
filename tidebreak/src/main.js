@@ -1,13 +1,15 @@
 // Browser entry: renderer, the title / playing / paused / result states, and the wiring from
 // game events to sound and interface.
 import * as THREE from 'three';
-import { CFG } from './config.js';
+import { CFG, normaliseLook } from './config.js';
 import { createRun } from './run.js';
 import { createInput } from './input.js';
 import { createUI } from './ui.js';
 import { createAudio } from './audio.js';
+import { createCharacter } from './character.js';
 
 const BEST_KEY = 'tidebreak.best';
+const LOOK_KEY = 'tidebreak.look';
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
@@ -18,8 +20,6 @@ renderer.toneMapping = THREE.NoToneMapping;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-// Warm fill so faces turned away from the low sun stay readable. Not a shadow light.
-scene.add(new THREE.AmbientLight(0xffe2c4, 0.75));
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 900);
 const input = createInput(canvas);
 const ui = createUI(document.getElementById('ui'));
@@ -40,13 +40,20 @@ const nobody = {
   waterDepth: 0, noise: 0, carryWeight: 0, damage() {}
 };
 
-let state = 'boot'; // title | playing | paused | result
+let state = 'boot'; // title | customize | playing | paused | result
+let look = readLook();
+let runLook = null;   // the look the current run's player was built with
+let preview = null;   // the character shown on the customise screen
 let run = null;
 let orbit = 0;
 let lockGrace = 0;
 let lastTick = -1;
 let muted = false;
 
+function readLook() {
+  try { return normaliseLook(JSON.parse(localStorage.getItem(LOOK_KEY) || 'null')); } catch (e) { return normaliseLook(null); }
+}
+function writeLook(value) { try { localStorage.setItem(LOOK_KEY, JSON.stringify(value)); } catch (e) { /* private mode */ } }
 function readBest() { try { return Number(localStorage.getItem(BEST_KEY)) || 0; } catch (e) { return 0; } }
 function writeBest(value) { try { localStorage.setItem(BEST_KEY, String(value)); } catch (e) { /* private mode */ } }
 
@@ -66,6 +73,12 @@ function wire(bus) {
   bus.on('crate-lost', (e) => { audio.play('lost'); ui.flash('lost'); ui.toast(`${tierName(e.tier)} lost to the tide`); });
   bus.on('extract-start', () => audio.play('extractStart'));
   bus.on('extract-done', () => audio.play('extractDone'));
+  const animalSound = { gull: 'gulls', gulls: 'gulls', deer: 'hooves', rabbit: 'scuttle', crab: 'scuttle', fish: 'splashSmall' };
+  bus.on('animal-startle', (e) => {
+    if (state !== 'playing') return;
+    if (animalSound[e.kind]) audio.play(animalSound[e.kind], { volume: 0.7 });
+    if (e.kind === 'gull' || e.kind === 'gulls') audio.play('flutter', { volume: 0.6 });
+  });
   bus.on('emp', (e) => {
     audio.play('emp'); ui.flash('emp');
     ui.toast(e.count ? `EMP: ${e.count} ${e.count === 1 ? 'sentry' : 'sentries'} stunned` : 'EMP: nothing in range');
@@ -74,7 +87,8 @@ function wire(bus) {
 
 function newRun() {
   if (run) run.dispose();
-  run = createRun({ scene, camera, input, seed });
+  run = createRun({ scene, camera, input, seed, look });
+  runLook = look;
   wire(run.bus);
   lastTick = -1;
 }
@@ -83,14 +97,68 @@ function showTitle() {
   state = 'title';
   input.setEnabled(false);
   input.releaseLock();
-  newRun();
-  ui.showTitle({ best: readBest(), onStart: startRun });
+  camera.clearViewOffset();
+  camera.fov = 62; // the player reads its base field of view when a run is built
+  camera.updateProjectionMatrix();
+  if (!run || run.elapsed > 0 || runLook !== look) newRun();
+  ui.showTitle({ best: readBest(), onStart: startRun, onCustomize: showCustomize });
+}
+
+// The customise screen: the chosen character stands on the pontoon with open sea behind, turning
+// slowly, while the panel takes the left side (wide screens) or the bottom (narrow ones).
+function showCustomize() {
+  if (state !== 'title') return;
+  state = 'customize';
+  audio.unlock();
+  audio.play('ui');
+  // On the dock just ahead of the spawn, clear of the boat's signal beam. The run's own player
+  // body stands at the spawn, so it is hidden while the preview is up.
+  const spot = previewSpot();
+  if (run.player.character) run.player.character.group.visible = false;
+  preview = createCharacter(look);
+  preview.group.position.set(spot.x, run.world.heightAt(spot.x, spot.z), spot.z);
+  preview.group.rotation.y = Math.PI / 2 + 0.5;
+  scene.add(preview.group);
+  frameCustomize();
+  ui.showCustomize({
+    look,
+    onChange(next) { look = normaliseLook(next); preview.setLook(look); writeLook(look); audio.play('ui', { volume: 0.5 }); },
+    onDone(next) {
+      look = normaliseLook(next);
+      writeLook(look);
+      scene.remove(preview.group);
+      preview.dispose();
+      preview = null;
+      if (run.player.character) run.player.character.group.visible = true;
+      audio.play('ui');
+      showTitle();
+    }
+  });
+}
+
+function previewSpot() { return { x: run.world.spawn.x, z: run.world.spawn.z - 7 }; }
+
+function frameCustomize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  const wide = w >= 760;
+  const g = preview.group.position;
+  const distance = wide ? 3.6 : 5.4;
+  camera.fov = 42;
+  camera.position.set(g.x - distance, g.y + 1.25, g.z + 0.4);
+  camera.lookAt(g.x, g.y + 0.95, g.z);
+  // Slide the view so the character sits in the area the panel leaves clear.
+  if (wide) camera.setViewOffset(w, h, -Math.min(420, w * 0.45) / 2, 0, w, h);
+  else camera.setViewOffset(w, h, 0, h * 0.25, w, h);
+  camera.updateProjectionMatrix();
 }
 
 function startRun() {
   audio.unlock();
   audio.play('ui');
-  if (state !== 'title' || run.elapsed > 0) newRun();
+  camera.clearViewOffset();
+  camera.fov = 62;
+  camera.updateProjectionMatrix();
+  if (state !== 'title' || run.elapsed > 0 || runLook !== look) newRun();
   state = 'playing';
   input.setEnabled(true);
   input.requestLock();
@@ -154,6 +222,7 @@ function resize() {
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
+  if (state === 'customize' && preview) frameCustomize();
 }
 
 let last = performance.now();
@@ -183,7 +252,17 @@ function frame(now) {
     // Living backdrop: the island at the start of a run, sentries on patrol, camera circling.
     run.world.update(dt, 0.04);
     run.enemies.update(dt, nobody, 0.04);
+    run.animals.update(dt, nobody, 0.04);
     orbitCamera(dt, CFG.ISLAND_RADIUS * 1.05, 34, 0.05);
+    audio.setAmbient({ alert: 0, tide: 0.04, swimming: false, running: true });
+  } else if (state === 'customize') {
+    run.world.update(dt, 0.04);
+    run.enemies.update(dt, nobody, 0.04);
+    run.animals.update(dt, nobody, 0.04);
+    const spot = previewSpot();
+    preview.group.position.y = run.world.heightAt(spot.x, spot.z);
+    preview.group.rotation.y += dt * 0.45;
+    preview.update(dt, {});
     audio.setAmbient({ alert: 0, tide: 0.04, swimming: false, running: true });
   } else if (state === 'result') {
     run.world.update(dt, run.t01);
@@ -203,5 +282,5 @@ window.addEventListener('keydown', () => audio.unlock(), { once: true });
 
 resize();
 showTitle();
-window.__tidebreak = { booted: true, get state() { return state; }, get run() { return run; }, input, renderer, startRun, pause, resume };
+window.__tidebreak = { booted: true, get state() { return state; }, get run() { return run; }, get look() { return look; }, get preview() { return preview; }, input, renderer, camera, scene, startRun, pause, resume };
 requestAnimationFrame((now) => { last = now; requestAnimationFrame(frame); });
