@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0.0",
+  "scope": ".agents/skills",
+  "sources": [
+    {
+      "name": "google/skills",
+      "license": "Apache-2.0",
+      "sha": "d2539b36e10eaa0bdf82cd317e7c2474e36b86a1",
+      "mode": "runtime-infra-reliability",
+      "installed": false,
+      "notes": "Pinned reference; install specific approved subset on demand via npx skills add google/skills."
+    },
+    {
+      "name": "lucifertrj/xqcstack",
+      "license": "MIT",
+      "sha": "a1f7f03bb42a1e83f196905018f3c8febba28ef8",
+      "mode": "sandbox-eval-only",
+      "installed": false,
+      "notes": "Dev-time eval/bakeoff only; isolated from prod IAM/billing/deploy."
+    }
+  ]
+}

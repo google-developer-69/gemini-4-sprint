@@ -1,0 +1,32 @@
+{
+  "id": "01-electricity-bill",
+  "title": "Electricity bill",
+  "provenance": "UNVERIFIED synthetic fixture. Invented utility, consumer number and amounts.",
+  "issue_in_days": -6,
+  "deadline_in_days": 9,
+  "text": "DECCAN POWER DISTRIBUTION CO. (SAMPLE)\nElectricity Bill cum Notice\n\nConsumer No: 4471 0098 2231          Bill date: {issue_date}\nName: R. Lakshmi                      Section: Kukatpally\n\nEnergy charges (212 units)            Rs. 1,484.00\nFixed charges                         Rs.   160.00\nElectricity duty                      Rs.   196.00\n----------------------------------------------------\nTOTAL PAYABLE                         Rs. 1,840.00\n\nDue date: {deadline}\nPay at any section office counter or on the official consumer app.\nAfter the due date a surcharge applies. Keep your receipt.\n\nCustomer care: 1912",
+  "extracted": {
+    "doc_type": "electricity_bill",
+    "sender_name": "Deccan Power Distribution Co. (sample)",
+    "sender_claims_to_be": "utility",
+    "reference": "Consumer No 4471 0098 2231",
+    "issue_date": "{issue_iso}",
+    "deadline": "{deadline_iso}",
+    "amounts": [
+      { "label": "Energy charges (212 units)", "amount": 1484, "currency": "INR" },
+      { "label": "Fixed charges", "amount": 160, "currency": "INR" },
+      { "label": "Electricity duty", "amount": 196, "currency": "INR" }
+    ],
+    "stated_total": 1840,
+    "demands": ["Pay the bill by the due date"],
+    "payment_channels": ["official_counter", "official_portal"],
+    "contacts": ["1912"],
+    "asks_for": [],
+    "threats": [],
+    "letter_language": "en"
+  },
+  "claim_checks": [
+    { "claim": "sender", "status": "SUPPORTED", "evidence": "Canned result: the fixture marks this sender as matching its official contact details. No lookup was made.", "sources": [] },
+    { "claim": "deadline", "status": "SUPPORTED", "evidence": "Canned result: the due date falls after the bill date and is stated once.", "sources": [] }
+  ]
+}

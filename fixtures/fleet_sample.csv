@@ -1,0 +1,4 @@
+vin,model,year,open_recalls,planned_job
+VIN-GO-01,VoltRunner EV,2025,,Brake caliper bolt torque check
+VIN-CHECK-01,VoltRunner EV,2024,,HV battery tray mount retorque
+VIN-STOP-01,ApexEV Cargo,2023,RCL-2026-0412:HV_CONTACTOR_OVERHEAT,Brake caliper bolt torque check

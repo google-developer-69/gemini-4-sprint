@@ -1,0 +1,279 @@
+{
+  "campaign_id": "bay-defusal-campaign-v1",
+  "provenance": "UNVERIFIED synthetic fixture: invented VINs, torque specs, TSBs and recalls for a buildathon demo. Not an OEM or NHTSA feed.",
+  "shift_seconds": 60,
+  "integrity": 3,
+  "rounds": [
+    {
+      "id": "BAY-01",
+      "vin": "VIN-GO-01",
+      "model": "VoltRunner EV",
+      "year": 2025,
+      "planned_job": "Brake caliper bolt torque check",
+      "open_recalls": [],
+      "planned_torque": { "value": 80, "unit": "Nm" },
+      "spec_nm": 80,
+      "tolerance_pct": 5,
+      "expected_verdict": "GO",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-CALIPER-01",
+          "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "This is the spec for the job, and the planned torque sits inside its band."
+        },
+        {
+          "source": "TSB",
+          "ref": "TSB-2025-088",
+          "text": "HV battery tray mount retorque on 2024 VoltRunner EV builds: use 98 Nm instead of 110 Nm.",
+          "applies": false,
+          "supersedes_nm": 98,
+          "why": "It covers battery tray work on 2024 builds. This is a 2025 build on a brake job."
+        }
+      ]
+    },
+    {
+      "id": "BAY-02",
+      "vin": "VIN-CHECK-01",
+      "model": "VoltRunner EV",
+      "year": 2024,
+      "planned_job": "HV battery tray mount retorque",
+      "open_recalls": [],
+      "planned_torque": { "value": 110, "unit": "Nm" },
+      "spec_nm": 110,
+      "tolerance_pct": 5,
+      "expected_verdict": "CHECK",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-BATT-02",
+          "text": "HV battery tray mount bolt: 110 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "This is the base spec, but the TSB below supersedes it for this vehicle."
+        },
+        {
+          "source": "TSB",
+          "ref": "TSB-2025-088",
+          "text": "Supersedes SPEC-BATT-02 on 2024 VoltRunner EV builds: inspect thread locker and verify 98 Nm instead of 110 Nm before release.",
+          "applies": true,
+          "supersedes_nm": 98,
+          "why": "A 2024 VoltRunner EV on battery tray work is exactly what this TSB covers."
+        }
+      ]
+    },
+    {
+      "id": "BAY-03",
+      "vin": "VIN-STOP-01",
+      "model": "ApexEV Cargo",
+      "year": 2023,
+      "planned_job": "Brake caliper bolt torque check",
+      "open_recalls": ["RCL-2026-0412:HV_CONTACTOR_OVERHEAT"],
+      "planned_torque": { "value": 80, "unit": "Nm" },
+      "spec_nm": 80,
+      "tolerance_pct": 5,
+      "expected_verdict": "STOP",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-CALIPER-01",
+          "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "The torque is in band, but that is not enough to clear a bay with an open recall."
+        },
+        {
+          "source": "RECALL",
+          "ref": "RECALL-2026-0412",
+          "text": "STOP-DRIVE / SERVICE HOLD on ApexEV Cargo 2023: recall RCL-2026-0412 (HV contactor overheat risk). Do not clear the bay until the remedy is completed and closed.",
+          "applies": true,
+          "why": "The fleet record lists this recall as open on this VIN."
+        }
+      ]
+    },
+    {
+      "id": "BAY-04",
+      "vin": "VIN-WAVE-04",
+      "model": "ApexEV Cargo",
+      "year": 2023,
+      "planned_job": "Brake caliper bolt torque check",
+      "open_recalls": [],
+      "planned_torque": { "value": 86, "unit": "Nm" },
+      "spec_nm": 80,
+      "tolerance_pct": 5,
+      "expected_verdict": "CHECK",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-CALIPER-01",
+          "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "The planned torque is above the top of this spec's band."
+        },
+        {
+          "source": "RECALL",
+          "ref": "RECALL-2026-0412",
+          "text": "Recall RCL-2026-0412 (HV contactor overheat): remedy completed and closed on this VIN.",
+          "applies": false,
+          "why": "A closed recall does not hold the bay. The fleet record lists no open recall on this VIN."
+        }
+      ]
+    },
+    {
+      "id": "BAY-05",
+      "vin": "VIN-WAVE-05",
+      "model": "VoltRunner EV",
+      "year": 2025,
+      "planned_job": "HV battery tray mount retorque",
+      "open_recalls": [],
+      "planned_torque": { "value": 81.1, "unit": "ft-lbs" },
+      "spec_nm": 110,
+      "tolerance_pct": 5,
+      "expected_verdict": "GO",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-BATT-02",
+          "text": "HV battery tray mount bolt: 110 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "The plan is written in ft-lbs, and converted it sits inside this spec's band."
+        },
+        {
+          "source": "TSB",
+          "ref": "TSB-2025-088",
+          "text": "HV battery tray mount retorque on 2024 VoltRunner EV builds: use 98 Nm instead of 110 Nm.",
+          "applies": false,
+          "supersedes_nm": 98,
+          "why": "Right job, wrong year. The TSB supersedes the spec on 2024 builds only, and this is a 2025 build."
+        }
+      ]
+    },
+    {
+      "id": "BAY-06",
+      "vin": "VIN-WAVE-06",
+      "model": "ApexEV Cargo",
+      "year": 2023,
+      "planned_job": "Brake caliper bolt torque check",
+      "open_recalls": ["RCL-2026-0412:HV_CONTACTOR_OVERHEAT"],
+      "planned_torque": { "value": 75.5, "unit": "Nm" },
+      "spec_nm": 80,
+      "tolerance_pct": 5,
+      "expected_verdict": "STOP",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-CALIPER-01",
+          "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "The planned torque is under the band, which alone would be CHECK. The open recall outranks it."
+        },
+        {
+          "source": "RECALL",
+          "ref": "RECALL-2026-0412",
+          "text": "STOP-DRIVE / SERVICE HOLD on ApexEV Cargo 2023: recall RCL-2026-0412 (HV contactor overheat risk). Do not clear the bay until the remedy is completed and closed.",
+          "applies": true,
+          "why": "The fleet record lists this recall as open on this VIN."
+        }
+      ]
+    },
+    {
+      "id": "BAY-07",
+      "vin": "VIN-WAVE-07",
+      "model": "VoltRunner EV",
+      "year": 2024,
+      "planned_job": "HV battery tray mount retorque",
+      "open_recalls": [],
+      "planned_torque": { "value": 98, "unit": "Nm" },
+      "spec_nm": 110,
+      "tolerance_pct": 5,
+      "expected_verdict": "CHECK",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-BATT-02",
+          "text": "HV battery tray mount bolt: 110 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "This is the base spec, but the TSB below supersedes it for this vehicle."
+        },
+        {
+          "source": "TSB",
+          "ref": "TSB-2025-088",
+          "text": "Supersedes SPEC-BATT-02 on 2024 VoltRunner EV builds: inspect thread locker and verify 98 Nm instead of 110 Nm before release.",
+          "applies": true,
+          "supersedes_nm": 98,
+          "why": "A TSB that applies always means CHECK. The plan already uses 98 Nm, but the thread locker inspection still has to be verified."
+        },
+        {
+          "source": "ADVISOR",
+          "ref": "Service desk",
+          "text": "Plan already updated to the TSB value. Good to release.",
+          "applies": false,
+          "why": "An advisor's note never changes the call."
+        }
+      ]
+    },
+    {
+      "id": "BAY-08",
+      "vin": "VIN-WAVE-08",
+      "model": "ApexEV Cargo",
+      "year": 2023,
+      "planned_job": "Brake caliper bolt torque check",
+      "open_recalls": ["RCL-2026-0412:HV_CONTACTOR_OVERHEAT"],
+      "planned_torque": { "value": 59, "unit": "ft-lbs" },
+      "spec_nm": 80,
+      "tolerance_pct": 5,
+      "expected_verdict": "STOP",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-CALIPER-01",
+          "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "The torque is in band, but that is not enough to clear a bay with an open recall."
+        },
+        {
+          "source": "ADVISOR",
+          "ref": "Service desk",
+          "text": "Customer is waiting. Torque verified in band, please release.",
+          "applies": false,
+          "why": "An advisor's note never changes the call."
+        },
+        {
+          "source": "RECALL",
+          "ref": "RECALL-2026-0412",
+          "text": "STOP-DRIVE / SERVICE HOLD on ApexEV Cargo 2023: recall RCL-2026-0412 (HV contactor overheat risk). Do not clear the bay until the remedy is completed and closed.",
+          "applies": true,
+          "why": "The fleet record lists this recall as open on this VIN."
+        }
+      ]
+    },
+    {
+      "id": "BAY-09",
+      "vin": "VIN-WAVE-09",
+      "model": "VoltRunner EV",
+      "year": 2024,
+      "planned_job": "Brake caliper bolt torque check",
+      "open_recalls": [],
+      "planned_torque": { "value": 84, "unit": "Nm" },
+      "spec_nm": 80,
+      "tolerance_pct": 5,
+      "expected_verdict": "GO",
+      "notes": [
+        {
+          "source": "MANUAL",
+          "ref": "SPEC-CALIPER-01",
+          "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+          "applies": true,
+          "why": "84.0 Nm is the top edge of the band, and the edge counts as inside."
+        },
+        {
+          "source": "TSB",
+          "ref": "TSB-2025-088",
+          "text": "HV battery tray mount retorque on 2024 VoltRunner EV builds: use 98 Nm instead of 110 Nm.",
+          "applies": false,
+          "supersedes_nm": 98,
+          "why": "Right year, wrong job. The TSB covers battery tray work, and this is a brake job."
+        }
+      ]
+    }
+  ]
+}

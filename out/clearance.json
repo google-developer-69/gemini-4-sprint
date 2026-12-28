@@ -1,0 +1,37 @@
+{
+  "vin": "VIN-STOP-01",
+  "model": "ApexEV Cargo",
+  "year": 2023,
+  "planned_job": "Brake caliper bolt torque check",
+  "open_recalls": [
+    "RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+  ],
+  "verdict": "STOP",
+  "reasons": [
+    "Open recall(s) present: RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+  ],
+  "citations": [
+    "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)",
+    "manual_excerpt.txt: [RECALL-2026-0412] STOP-DRIVE / SERVICE HOLD"
+  ],
+  "torque_check": {
+    "planned_nm": 80.0,
+    "planned_ft_lbs": 59.005,
+    "spec_nm": 80.0,
+    "spec_ft_lbs": 59.005,
+    "tolerance_pct": 5.0,
+    "min_nm": 76.0,
+    "max_nm": 84.0,
+    "delta_nm": 0.0,
+    "within_tolerance": true
+  },
+  "token_receipt": {
+    "model": "gemini-4-neon",
+    "thinking_level": "low",
+    "interaction_id": "offline-deterministic",
+    "latency_ms": 0.0,
+    "reason": "neon manual + torque cross-check",
+    "offline_mode": true
+  },
+  "safety_disclaimer": "NON-PRODUCTION BUILDATHON DEMO: Synthetic fixtures only. UNVERIFIED live recall feed. Always verify against OEM service manuals and certified technician sign-off before releasing any vehicle."
+}

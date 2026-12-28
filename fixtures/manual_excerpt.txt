@@ -1,0 +1,16 @@
+# VoltRunner / ApexEV Service Manual Excerpt (Synthetic Buildathon Fixture)
+
+[SPEC-CALIPER-01] Brake Caliper Mounting Bolt (VoltRunner EV 2024-2025, ApexEV Cargo 2023)
+- Target torque: 80 Nm (tolerance: +/- 5%)
+- Acceptable range: 76.0 Nm to 84.0 Nm
+
+[SPEC-BATT-02] HV Battery Tray Mount Bolt (VoltRunner EV 2024-2025)
+- Base manual target torque: 110 Nm (tolerance: +/- 5%)
+
+[TSB-2025-088] CONFLICT: HV Battery Tray Mount Retorque (VoltRunner EV 2024)
+- Supersedes SPEC-BATT-02 for 2024 VoltRunner EV builds.
+- Inspect thread locker and verify updated torque of 98 Nm instead of 110 Nm before release.
+
+[RECALL-2026-0412] STOP-DRIVE / SERVICE HOLD (ApexEV Cargo 2023)
+- Open recall RCL-2026-0412 (HV contactor overheat risk).
+- Do NOT clear bay for routine jobs until recall remedy is completed and closed.

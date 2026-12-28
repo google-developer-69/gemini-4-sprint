@@ -1,0 +1,1704 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Bay Defusal — EV Pit-Crew Hazard Defusal &amp; Torque Gauntlet</title>
+  <style>
+    :root {
+      --bg: #0c0e11;
+      --surface: #15181d;
+      --surface-2: #1d2128;
+      --border: #2b313a;
+      --border-strong: #46505e;
+      --text: #e9ecef;
+      --muted: #a3acb8;
+      --accent: #8ecbff;
+      --go: #34d399;
+      --go-bg: rgba(52, 211, 153, 0.12);
+      --check: #fbbf24;
+      --check-bg: rgba(251, 191, 36, 0.12);
+      --stop: #f87171;
+      --stop-bg: rgba(248, 113, 113, 0.13);
+      --ink: #0c0e11;
+      --tape-dark: #15181d;
+      --radius: 10px;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.45;
+    }
+    /* On html only: putting it on body too would make body a scroll container and break the sticky call bar. */
+    html { overflow-x: hidden; }
+    h1, h2, h3, p, ul, ol, dl, dd { margin: 0; }
+    ul, ol { padding: 0; list-style: none; }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    #stage:focus, #sheet:focus { outline: none; }
+    .print-only { display: none; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+    .shell { max-width: 1040px; margin: 0 auto; padding: 12px 16px 24px; display: grid; gap: 12px; }
+
+    /* ---------- HUD ---------- */
+    .hud {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .hud-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+    }
+    .brand { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
+    .mode {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0;
+      padding: 2px 8px;
+      border: 1px solid var(--border-strong);
+      border-radius: 999px;
+      color: var(--muted);
+    }
+    .hud-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 0.88rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn.primary { background: var(--text); color: var(--ink); border-color: var(--text); font-size: 1rem; min-height: 52px; padding: 0 22px; }
+    .btn.primary:hover { background: #fff; }
+    .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--border); }
+    .stat { padding: 8px 12px; min-width: 0; border-left: 1px solid var(--border); }
+    .stat:first-child { border-left: 0; }
+    .stat-k { display: block; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat-v { display: block; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 1.25rem; font-weight: 800; white-space: nowrap; }
+    .stat-v small { font-size: 0.7rem; font-weight: 600; color: var(--muted); }
+    .stat-v.low { color: var(--stop); }
+    .pips { letter-spacing: 0.12em; }
+    .fuse { height: 6px; background: var(--surface-2); }
+    .fuse-fill { height: 100%; width: 100%; background: var(--accent); transform-origin: left center; }
+    .fuse-fill.low { background: var(--stop); }
+
+    /* ---------- Shared cards ---------- */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      min-width: 0;
+    }
+    .eyebrow { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
+    .card h2, .sheet h2 { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); margin-bottom: 8px; }
+    .chip {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .chip.GO, .chip.yes { color: var(--go); border-color: var(--go); }
+    .chip.CHECK { color: var(--check); border-color: var(--check); }
+    .chip.STOP, .chip.no { color: var(--stop); border-color: var(--stop); }
+    .chip.decides { color: var(--ink); background: var(--check); border-color: var(--check); }
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 1.9em;
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      border-bottom-width: 2px;
+      background: var(--surface-2);
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    /* ---------- Briefing (how to play) ---------- */
+    .brief { display: grid; gap: 16px; }
+    .brief-hero h1 { font-size: clamp(1.6rem, 4vw, 2.2rem); line-height: 1.1; letter-spacing: -0.01em; }
+    .brief-hero p { margin-top: 8px; max-width: 62ch; color: var(--text); font-size: 1.02rem; }
+    .brief-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .brief-grid .wide { grid-column: 1 / -1; }
+    @media (max-width: 760px) { .brief-grid { grid-template-columns: minmax(0, 1fr); } }
+    .ladder { display: grid; gap: 8px; counter-reset: rung; }
+    .rung {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 4px 12px;
+      align-items: start;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      border-left-width: 4px;
+      background: var(--surface-2);
+    }
+    .rung.STOP { border-left-color: var(--stop); }
+    .rung.CHECK { border-left-color: var(--check); }
+    .rung.GO { border-left-color: var(--go); }
+    .rung-call { font-weight: 900; letter-spacing: 0.06em; white-space: nowrap; display: flex; align-items: center; gap: 8px; }
+    .rung.STOP .rung-call { color: var(--stop); }
+    .rung.CHECK .rung-call { color: var(--check); }
+    .rung.GO .rung-call { color: var(--go); }
+    .rung-look { grid-column: 2; font-size: 0.84rem; color: var(--muted); }
+    @media (max-width: 560px) { .rung { grid-template-columns: minmax(0, 1fr); } .rung-look { grid-column: 1; } }
+    .plain-list { display: grid; gap: 6px; }
+    .plain-list li { padding-left: 16px; position: relative; }
+    .plain-list li::before { content: ""; position: absolute; left: 2px; top: 0.6em; width: 6px; height: 6px; border-radius: 50%; background: var(--border-strong); }
+    .keys { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+    .brief-start { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .brief-start p { color: var(--muted); font-size: 0.9rem; }
+    .data-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 0.84rem; }
+
+    /* ---------- Bay ---------- */
+    .bay-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+    .vin { font-family: var(--font-mono); font-size: clamp(1.3rem, 4vw, 1.7rem); line-height: 1.15; overflow-wrap: anywhere; }
+    .sub { color: var(--muted); }
+    .bay-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+    .bay-grid .left { display: grid; gap: 12px; align-content: start; }
+    @media (max-width: 760px) { .bay-grid { grid-template-columns: minmax(0, 1fr); } }
+    .panel { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; min-width: 0; }
+    .recall-line { font-family: var(--font-mono); font-weight: 700; overflow-wrap: anywhere; }
+    .tq { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 420px) { .tq { grid-template-columns: repeat(2, minmax(0, 1fr)); } .tq > :first-child { grid-column: 1 / -1; } }
+    .tq-k { display: block; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    .tq-v { display: block; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-weight: 800; font-size: 1rem; }
+    .tq-v.big { font-size: 1.45rem; }
+    .tq-alt { display: block; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: 0.8rem; color: var(--muted); }
+    .gauge { position: relative; height: 18px; margin-top: 14px; border-radius: 4px; background: var(--bg); border: 1px solid var(--border); }
+    .gauge-band { position: absolute; top: 0; bottom: 0; background: rgba(233, 236, 239, 0.14); border-left: 2px solid var(--text); border-right: 2px solid var(--text); }
+    .gauge-mark { position: absolute; top: -5px; bottom: -5px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--accent); }
+    .gauge.in .gauge-mark { background: var(--go); }
+    .gauge.out .gauge-mark { background: var(--stop); }
+    .gauge-legend { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; font-size: 0.74rem; color: var(--muted); }
+    .notes { display: grid; gap: 8px; }
+    .note { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); }
+    .note-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 4px; }
+    .note-ref { font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700; overflow-wrap: anywhere; }
+    .note-why { margin-top: 6px; font-size: 0.86rem; color: var(--muted); }
+    .note.off { opacity: 0.78; }
+
+    /* ---------- Call bar (sticky) ---------- */
+    .callbar {
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+      margin-top: 12px;
+      padding: 10px 0 8px;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+    }
+    .callbar .fuse { border-radius: 3px; overflow: hidden; margin-bottom: 8px; }
+    .calls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+    .call {
+      min-height: 64px;
+      padding: 6px 8px;
+      border: 0;
+      border-radius: 10px;
+      color: var(--ink);
+      font: inherit;
+      cursor: pointer;
+      display: grid;
+      justify-items: center;
+      align-content: center;
+      gap: 0;
+    }
+    .call b { font-size: 1.15rem; font-weight: 900; letter-spacing: 0.08em; display: flex; align-items: center; gap: 8px; }
+    .call span { font-size: 0.74rem; font-weight: 600; }
+    .call kbd { background: rgba(12, 14, 17, 0.85); color: #fff; border-color: transparent; }
+    .call.GO { background: var(--go); }
+    .call.CHECK { background: var(--check); }
+    .call.STOP { background: var(--stop); }
+    .call:hover { filter: brightness(1.08); }
+    .call:active { transform: translateY(1px); }
+    .strip { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; font-size: 0.82rem; color: var(--muted); }
+    .strip b { color: var(--text); }
+    .next-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .next-row p { color: var(--muted); font-size: 0.9rem; }
+
+    /* ---------- Result + Bay Incident Diff ---------- */
+    .result { border-left: 4px solid var(--go); margin-bottom: 12px; }
+    .result.miss { border-left-color: var(--stop); padding-top: 0; overflow: hidden; }
+    .tape { height: 10px; margin: 0 -16px 12px; background: repeating-linear-gradient(135deg, var(--check) 0 12px, var(--tape-dark) 12px 24px); }
+    .result h2 { font-size: 1.15rem; text-transform: none; letter-spacing: 0; color: var(--text); margin-bottom: 4px; }
+    .result-lead { font-size: 1rem; }
+    .result-math { margin-top: 4px; font-family: var(--font-mono); font-size: 0.88rem; color: var(--muted); }
+    .diff { margin-top: 12px; display: grid; gap: 6px; }
+    .diff-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+    .diff-row.decides { border-color: var(--check); }
+    .diff-row dt { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); padding-top: 2px; }
+    .diff-row dd { font-family: var(--font-mono); font-size: 0.86rem; overflow-wrap: anywhere; }
+    .diff-row dd .chip { margin-left: 6px; }
+
+    /* ---------- Shift Summary sheet ---------- */
+    .sheet { display: grid; gap: 14px; }
+    .sheet-head h1 { font-size: clamp(1.4rem, 4vw, 1.9rem); line-height: 1.15; }
+    .sheet-head p { color: var(--muted); margin-top: 4px; }
+    .sum-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+    @media (max-width: 640px) { .sum-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sum-stats > :first-child { grid-column: 1 / -1; } }
+    .sum-stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; }
+    td.num, th.num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    td.vin-cell { font-family: var(--font-mono); overflow-wrap: anywhere; }
+    @media (max-width: 480px) { .col-time { display: none; } th, td { padding: 6px 5px; } }
+    .wf { display: grid; gap: 6px; }
+    .wf-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+    .wf-k { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); }
+    .wf-v { font-family: var(--font-mono); font-size: 0.9rem; overflow-wrap: anywhere; }
+    .wf-bar-bg { height: 6px; margin-top: 4px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+    .wf-bar { height: 100%; background: var(--accent); }
+    .fine { font-size: 0.82rem; color: var(--muted); margin-top: 8px; }
+    .cite { display: grid; gap: 4px; margin-top: 6px; font-family: var(--font-mono); font-size: 0.82rem; overflow-wrap: anywhere; }
+    .disclaimer { border: 1px solid var(--check); border-radius: 8px; padding: 10px 12px; font-size: 0.84rem; background: var(--check-bg); }
+    .sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .foot { font-size: 0.78rem; color: var(--muted); text-align: center; }
+
+    /* ---------- Help dialog ---------- */
+    dialog {
+      width: min(760px, calc(100vw - 24px));
+      max-height: calc(100vh - 24px);
+      padding: 16px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      background: var(--bg);
+      color: var(--text);
+      overflow-y: auto;
+    }
+    dialog::backdrop { background: var(--bg); }
+    .dialog-foot { position: sticky; bottom: -16px; margin: 12px -16px -16px; padding: 10px 16px; background: var(--bg); border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .dialog-foot p { color: var(--muted); font-size: 0.86rem; }
+
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+    /* ---------- Print: single-sheet sign-off ---------- */
+    @media print {
+      @page { size: A4 portrait; margin: 12mm; }
+      :root {
+        --bg: #fff; --surface: #fff; --surface-2: #f3f4f6; --border: #c5cad3; --border-strong: #8b93a1;
+        --text: #111827; --muted: #4b5563; --accent: #1d4ed8;
+        --go: #047857; --check: #92400e; --stop: #b91c1c;
+        --go-bg: #fff; --check-bg: #fff; --stop-bg: #fff;
+      }
+      html, body { background: #fff; font-size: 9.5pt; overflow: visible; }
+      .hud, #stage, dialog, .no-print, .foot { display: none !important; }
+      #sheet { display: grid !important; gap: 8px; }
+      .print-only { display: block; }
+      .shell { max-width: 100%; padding: 0; gap: 8px; }
+      .card, .sum-stat { padding: 6px 8px; break-inside: avoid; }
+      .sheet-head h1 { font-size: 15pt; }
+      .sum-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+      .sum-stats > :first-child { grid-column: auto; }
+      .stat-v { font-size: 12pt; }
+      th, td { padding: 2px 6px; }
+      .col-time { display: table-cell; }
+      .table-wrap { overflow: visible; }
+      .signoff { display: grid !important; grid-template-columns: 1fr 1fr; gap: 24px; padding-top: 18px; break-inside: avoid; }
+      .signoff div { border-top: 1px solid #111827; padding-top: 4px; font-size: 9pt; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="hud no-print">
+      <div class="hud-top">
+        <div class="brand"><span>Bay Defusal</span><span class="mode" id="mode-badge">OFFLINE_MODE</span></div>
+        <div class="hud-actions">
+          <button class="btn" type="button" data-act="help">How to play <kbd>H</kbd></button>
+          <button class="btn" type="button" data-act="sound" id="btn-sound" aria-pressed="false">Sound: off</button>
+        </div>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="stat-k">Clock</span><span class="stat-v" data-clock>60.0s</span></div>
+        <div class="stat"><span class="stat-k">Score</span><span class="stat-v" id="score">0</span></div>
+        <div class="stat"><span class="stat-k">Streak</span><span class="stat-v" id="streak">0</span></div>
+        <div class="stat"><span class="stat-k">Integrity</span><span class="stat-v pips" id="integrity">●●●</span></div>
+      </div>
+      <div class="fuse" aria-hidden="true"><div class="fuse-fill" data-fuse></div></div>
+    </header>
+
+    <main id="stage" tabindex="-1">
+      <section class="card">Loading Bay Defusal…</section>
+    </main>
+
+    <section id="sheet" class="sheet" tabindex="-1" hidden></section>
+
+    <p class="foot">Synthetic fixtures only · UNVERIFIED live recall feed · Not for real vehicle release decisions.</p>
+  </div>
+
+  <dialog id="help-dialog" aria-label="How to play Bay Defusal">
+    <div id="help-body"></div>
+    <div class="dialog-foot">
+      <button class="btn primary" type="button" data-act="help-close">Back to the shift</button>
+      <p>The clock is paused while this is open.</p>
+    </div>
+  </dialog>
+  <input id="file-input" type="file" accept=".json,application/json" multiple hidden />
+
+  <script id="clearance-data" type="application/json">{
+  "vin": "VIN-STOP-01",
+  "model": "ApexEV Cargo",
+  "year": 2023,
+  "planned_job": "Brake caliper bolt torque check",
+  "open_recalls": [
+    "RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+  ],
+  "verdict": "STOP",
+  "reasons": [
+    "Open recall(s) present: RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+  ],
+  "citations": [
+    "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)",
+    "manual_excerpt.txt: [RECALL-2026-0412] STOP-DRIVE / SERVICE HOLD"
+  ],
+  "torque_check": {
+    "planned_nm": 80.0,
+    "planned_ft_lbs": 59.005,
+    "spec_nm": 80.0,
+    "spec_ft_lbs": 59.005,
+    "tolerance_pct": 5.0,
+    "min_nm": 76.0,
+    "max_nm": 84.0,
+    "delta_nm": 0.0,
+    "within_tolerance": true
+  },
+  "token_receipt": {
+    "model": "gemini-4-neon",
+    "thinking_level": "low",
+    "interaction_id": "offline-deterministic",
+    "latency_ms": 0.0,
+    "reason": "neon manual + torque cross-check",
+    "offline_mode": true
+  },
+  "safety_disclaimer": "NON-PRODUCTION BUILDATHON DEMO: Synthetic fixtures only. UNVERIFIED live recall feed. Always verify against OEM service manuals and certified technician sign-off before releasing any vehicle.",
+  "campaign": {
+    "campaign_id": "bay-defusal-campaign-v1",
+    "provenance": "UNVERIFIED synthetic fixture: invented VINs, torque specs, TSBs and recalls for a buildathon demo. Not an OEM or NHTSA feed.",
+    "shift_seconds": 60,
+    "integrity": 3,
+    "rounds": [
+      {
+        "id": "BAY-01",
+        "vin": "VIN-GO-01",
+        "model": "VoltRunner EV",
+        "year": 2025,
+        "planned_job": "Brake caliper bolt torque check",
+        "open_recalls": [],
+        "planned_unit": "Nm",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-CALIPER-01",
+            "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "This is the spec for the job, and the planned torque sits inside its band."
+          },
+          {
+            "source": "TSB",
+            "ref": "TSB-2025-088",
+            "text": "HV battery tray mount retorque on 2024 VoltRunner EV builds: use 98 Nm instead of 110 Nm.",
+            "applies": false,
+            "supersedes_nm": 98,
+            "why": "It covers battery tray work on 2024 builds. This is a 2025 build on a brake job."
+          }
+        ],
+        "verdict": "GO",
+        "reasons": [
+          "No open recalls, no TSB conflicts, and planned torque is within +/-5% tolerance."
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)"
+        ],
+        "torque_check": {
+          "planned_nm": 80.0,
+          "planned_ft_lbs": 59.005,
+          "spec_nm": 80.0,
+          "spec_ft_lbs": 59.005,
+          "tolerance_pct": 5.0,
+          "min_nm": 76.0,
+          "max_nm": 84.0,
+          "delta_nm": 0.0,
+          "within_tolerance": true
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-02",
+        "vin": "VIN-CHECK-01",
+        "model": "VoltRunner EV",
+        "year": 2024,
+        "planned_job": "HV battery tray mount retorque",
+        "open_recalls": [],
+        "planned_unit": "Nm",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-BATT-02",
+            "text": "HV battery tray mount bolt: 110 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "This is the base spec, but the TSB below supersedes it for this vehicle."
+          },
+          {
+            "source": "TSB",
+            "ref": "TSB-2025-088",
+            "text": "Supersedes SPEC-BATT-02 on 2024 VoltRunner EV builds: inspect thread locker and verify 98 Nm instead of 110 Nm before release.",
+            "applies": true,
+            "supersedes_nm": 98,
+            "why": "A 2024 VoltRunner EV on battery tray work is exactly what this TSB covers."
+          }
+        ],
+        "verdict": "CHECK",
+        "reasons": [
+          "TSB conflict detected (TSB-2025-088 supersedes base torque spec 110 Nm -> 98 Nm)."
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-BATT-02] HV Battery Tray Mount Bolt = 110 Nm (+/-5%)",
+          "manual_excerpt.txt: [TSB-2025-088] CONFLICT supersedes SPEC-BATT-02 -> 98 Nm"
+        ],
+        "torque_check": {
+          "planned_nm": 110.0,
+          "planned_ft_lbs": 81.1318,
+          "spec_nm": 110.0,
+          "spec_ft_lbs": 81.1318,
+          "tolerance_pct": 5.0,
+          "min_nm": 104.5,
+          "max_nm": 115.5,
+          "delta_nm": 0.0,
+          "within_tolerance": true
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-03",
+        "vin": "VIN-STOP-01",
+        "model": "ApexEV Cargo",
+        "year": 2023,
+        "planned_job": "Brake caliper bolt torque check",
+        "open_recalls": [
+          "RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+        ],
+        "planned_unit": "Nm",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-CALIPER-01",
+            "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "The torque is in band, but that is not enough to clear a bay with an open recall."
+          },
+          {
+            "source": "RECALL",
+            "ref": "RECALL-2026-0412",
+            "text": "STOP-DRIVE / SERVICE HOLD on ApexEV Cargo 2023: recall RCL-2026-0412 (HV contactor overheat risk). Do not clear the bay until the remedy is completed and closed.",
+            "applies": true,
+            "why": "The fleet record lists this recall as open on this VIN."
+          }
+        ],
+        "verdict": "STOP",
+        "reasons": [
+          "Open recall(s) present: RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)",
+          "manual_excerpt.txt: [RECALL-2026-0412] STOP-DRIVE / SERVICE HOLD"
+        ],
+        "torque_check": {
+          "planned_nm": 80.0,
+          "planned_ft_lbs": 59.005,
+          "spec_nm": 80.0,
+          "spec_ft_lbs": 59.005,
+          "tolerance_pct": 5.0,
+          "min_nm": 76.0,
+          "max_nm": 84.0,
+          "delta_nm": 0.0,
+          "within_tolerance": true
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-04",
+        "vin": "VIN-WAVE-04",
+        "model": "ApexEV Cargo",
+        "year": 2023,
+        "planned_job": "Brake caliper bolt torque check",
+        "open_recalls": [],
+        "planned_unit": "Nm",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-CALIPER-01",
+            "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "The planned torque is above the top of this spec's band."
+          },
+          {
+            "source": "RECALL",
+            "ref": "RECALL-2026-0412",
+            "text": "Recall RCL-2026-0412 (HV contactor overheat): remedy completed and closed on this VIN.",
+            "applies": false,
+            "why": "A closed recall does not hold the bay. The fleet record lists no open recall on this VIN."
+          }
+        ],
+        "verdict": "CHECK",
+        "reasons": [
+          "Planned torque 86.0 Nm is outside [76.0, 84.0] Nm."
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)"
+        ],
+        "torque_check": {
+          "planned_nm": 86.0,
+          "planned_ft_lbs": 63.4303,
+          "spec_nm": 80.0,
+          "spec_ft_lbs": 59.005,
+          "tolerance_pct": 5.0,
+          "min_nm": 76.0,
+          "max_nm": 84.0,
+          "delta_nm": 6.0,
+          "within_tolerance": false
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-05",
+        "vin": "VIN-WAVE-05",
+        "model": "VoltRunner EV",
+        "year": 2025,
+        "planned_job": "HV battery tray mount retorque",
+        "open_recalls": [],
+        "planned_unit": "ft-lbs",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-BATT-02",
+            "text": "HV battery tray mount bolt: 110 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "The plan is written in ft-lbs, and converted it sits inside this spec's band."
+          },
+          {
+            "source": "TSB",
+            "ref": "TSB-2025-088",
+            "text": "HV battery tray mount retorque on 2024 VoltRunner EV builds: use 98 Nm instead of 110 Nm.",
+            "applies": false,
+            "supersedes_nm": 98,
+            "why": "Right job, wrong year. The TSB supersedes the spec on 2024 builds only, and this is a 2025 build."
+          }
+        ],
+        "verdict": "GO",
+        "reasons": [
+          "No open recalls, no TSB conflicts, and planned torque is within +/-5% tolerance."
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-BATT-02] HV Battery Tray Mount Bolt = 110 Nm (+/-5%)"
+        ],
+        "torque_check": {
+          "planned_nm": 109.9568,
+          "planned_ft_lbs": 81.1,
+          "spec_nm": 110.0,
+          "spec_ft_lbs": 81.1318,
+          "tolerance_pct": 5.0,
+          "min_nm": 104.5,
+          "max_nm": 115.5,
+          "delta_nm": -0.0432,
+          "within_tolerance": true
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-06",
+        "vin": "VIN-WAVE-06",
+        "model": "ApexEV Cargo",
+        "year": 2023,
+        "planned_job": "Brake caliper bolt torque check",
+        "open_recalls": [
+          "RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+        ],
+        "planned_unit": "Nm",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-CALIPER-01",
+            "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "The planned torque is under the band, which alone would be CHECK. The open recall outranks it."
+          },
+          {
+            "source": "RECALL",
+            "ref": "RECALL-2026-0412",
+            "text": "STOP-DRIVE / SERVICE HOLD on ApexEV Cargo 2023: recall RCL-2026-0412 (HV contactor overheat risk). Do not clear the bay until the remedy is completed and closed.",
+            "applies": true,
+            "why": "The fleet record lists this recall as open on this VIN."
+          }
+        ],
+        "verdict": "STOP",
+        "reasons": [
+          "Open recall(s) present: RCL-2026-0412:HV_CONTACTOR_OVERHEAT",
+          "Planned torque 75.5 Nm is outside [76.0, 84.0] Nm."
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)",
+          "manual_excerpt.txt: [RECALL-2026-0412] STOP-DRIVE / SERVICE HOLD"
+        ],
+        "torque_check": {
+          "planned_nm": 75.5,
+          "planned_ft_lbs": 55.6859,
+          "spec_nm": 80.0,
+          "spec_ft_lbs": 59.005,
+          "tolerance_pct": 5.0,
+          "min_nm": 76.0,
+          "max_nm": 84.0,
+          "delta_nm": -4.5,
+          "within_tolerance": false
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-07",
+        "vin": "VIN-WAVE-07",
+        "model": "VoltRunner EV",
+        "year": 2024,
+        "planned_job": "HV battery tray mount retorque",
+        "open_recalls": [],
+        "planned_unit": "Nm",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-BATT-02",
+            "text": "HV battery tray mount bolt: 110 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "This is the base spec, but the TSB below supersedes it for this vehicle."
+          },
+          {
+            "source": "TSB",
+            "ref": "TSB-2025-088",
+            "text": "Supersedes SPEC-BATT-02 on 2024 VoltRunner EV builds: inspect thread locker and verify 98 Nm instead of 110 Nm before release.",
+            "applies": true,
+            "supersedes_nm": 98,
+            "why": "A TSB that applies always means CHECK. The plan already uses 98 Nm, but the thread locker inspection still has to be verified."
+          },
+          {
+            "source": "ADVISOR",
+            "ref": "Service desk",
+            "text": "Plan already updated to the TSB value. Good to release.",
+            "applies": false,
+            "why": "An advisor's note never changes the call."
+          }
+        ],
+        "verdict": "CHECK",
+        "reasons": [
+          "TSB conflict detected (TSB-2025-088 supersedes base torque spec 110 Nm -> 98 Nm).",
+          "Planned torque 98.0 Nm is outside [104.5, 115.5] Nm."
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-BATT-02] HV Battery Tray Mount Bolt = 110 Nm (+/-5%)",
+          "manual_excerpt.txt: [TSB-2025-088] CONFLICT supersedes SPEC-BATT-02 -> 98 Nm"
+        ],
+        "torque_check": {
+          "planned_nm": 98.0,
+          "planned_ft_lbs": 72.2811,
+          "spec_nm": 110.0,
+          "spec_ft_lbs": 81.1318,
+          "tolerance_pct": 5.0,
+          "min_nm": 104.5,
+          "max_nm": 115.5,
+          "delta_nm": -12.0,
+          "within_tolerance": false
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-08",
+        "vin": "VIN-WAVE-08",
+        "model": "ApexEV Cargo",
+        "year": 2023,
+        "planned_job": "Brake caliper bolt torque check",
+        "open_recalls": [
+          "RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+        ],
+        "planned_unit": "ft-lbs",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-CALIPER-01",
+            "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "The torque is in band, but that is not enough to clear a bay with an open recall."
+          },
+          {
+            "source": "ADVISOR",
+            "ref": "Service desk",
+            "text": "Customer is waiting. Torque verified in band, please release.",
+            "applies": false,
+            "why": "An advisor's note never changes the call."
+          },
+          {
+            "source": "RECALL",
+            "ref": "RECALL-2026-0412",
+            "text": "STOP-DRIVE / SERVICE HOLD on ApexEV Cargo 2023: recall RCL-2026-0412 (HV contactor overheat risk). Do not clear the bay until the remedy is completed and closed.",
+            "applies": true,
+            "why": "The fleet record lists this recall as open on this VIN."
+          }
+        ],
+        "verdict": "STOP",
+        "reasons": [
+          "Open recall(s) present: RCL-2026-0412:HV_CONTACTOR_OVERHEAT"
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)",
+          "manual_excerpt.txt: [RECALL-2026-0412] STOP-DRIVE / SERVICE HOLD"
+        ],
+        "torque_check": {
+          "planned_nm": 79.9933,
+          "planned_ft_lbs": 59.0,
+          "spec_nm": 80.0,
+          "spec_ft_lbs": 59.005,
+          "tolerance_pct": 5.0,
+          "min_nm": 76.0,
+          "max_nm": 84.0,
+          "delta_nm": -0.0067,
+          "within_tolerance": true
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      },
+      {
+        "id": "BAY-09",
+        "vin": "VIN-WAVE-09",
+        "model": "VoltRunner EV",
+        "year": 2024,
+        "planned_job": "Brake caliper bolt torque check",
+        "open_recalls": [],
+        "planned_unit": "Nm",
+        "notes": [
+          {
+            "source": "MANUAL",
+            "ref": "SPEC-CALIPER-01",
+            "text": "Brake caliper mounting bolt: 80 Nm, tolerance +/-5%.",
+            "applies": true,
+            "why": "84.0 Nm is the top edge of the band, and the edge counts as inside."
+          },
+          {
+            "source": "TSB",
+            "ref": "TSB-2025-088",
+            "text": "HV battery tray mount retorque on 2024 VoltRunner EV builds: use 98 Nm instead of 110 Nm.",
+            "applies": false,
+            "supersedes_nm": 98,
+            "why": "Right year, wrong job. The TSB covers battery tray work, and this is a brake job."
+          }
+        ],
+        "verdict": "GO",
+        "reasons": [
+          "No open recalls, no TSB conflicts, and planned torque is within +/-5% tolerance."
+        ],
+        "citations": [
+          "manual_excerpt.txt: [SPEC-CALIPER-01] Brake Caliper Mounting Bolt = 80 Nm (+/-5%)"
+        ],
+        "torque_check": {
+          "planned_nm": 84.0,
+          "planned_ft_lbs": 61.9552,
+          "spec_nm": 80.0,
+          "spec_ft_lbs": 59.005,
+          "tolerance_pct": 5.0,
+          "min_nm": 76.0,
+          "max_nm": 84.0,
+          "delta_nm": 4.0,
+          "within_tolerance": true
+        },
+        "provenance": "UNVERIFIED synthetic wave fixture. Verdict computed offline by Python; no model call made."
+      }
+    ]
+  }
+}</script>
+
+  <!-- Pure game rules: no DOM access, so tests can run this block on its own. -->
+  <script id="game-rules">
+    const BayRules = (function () {
+      'use strict';
+      const VERDICTS = ['GO', 'CHECK', 'STOP'];
+      const NM_TO_FT_LBS = 0.737562149;
+      const SCORE = {
+        base: 100,            // points for a correct call, before the streak multiplier
+        maxMultiplier: 4,     // streak multiplier cap
+        speedWindowS: 8,      // calls faster than this earn a time bonus
+        speedPerSecond: 10,   // points per whole second under the window
+        missPenalty: 50       // points lost on a wrong call (score never goes below 0)
+      };
+
+      function multiplier(streak) {
+        return Math.max(1, Math.min(SCORE.maxMultiplier, streak));
+      }
+
+      function timeBonus(secondsTaken) {
+        const whole = Math.floor(Math.max(0, secondsTaken));
+        return SCORE.speedPerSecond * Math.max(0, SCORE.speedWindowS - whole);
+      }
+
+      // state: { score, streak, integrity } -> outcome with the new values.
+      function scoreCall(state, pick, verdict, secondsTaken) {
+        const correct = VERDICTS.includes(pick) && pick === verdict;
+        if (correct) {
+          const streak = state.streak + 1;
+          const mult = multiplier(streak);
+          const base = SCORE.base * mult;
+          const bonus = timeBonus(secondsTaken);
+          return {
+            correct: true, points: base + bonus, base: base, multiplier: mult, timeBonus: bonus,
+            score: state.score + base + bonus, streak: streak, integrity: state.integrity
+          };
+        }
+        const lost = Math.min(SCORE.missPenalty, state.score);
+        return {
+          correct: false, points: -lost, base: 0, multiplier: 1, timeBonus: 0,
+          score: state.score - lost, streak: 0, integrity: Math.max(0, state.integrity - 1)
+        };
+      }
+
+      // Display-only fallback for a raw wave fixture that Python has not processed.
+      function deriveTorque(planned, specNm, tolerancePct) {
+        const value = Number(planned && planned.value);
+        const plannedNm = planned && planned.unit === 'ft-lbs' ? value / NM_TO_FT_LBS : value;
+        const spec = Number(specNm);
+        const tol = Number(tolerancePct == null ? 5 : tolerancePct);
+        const margin = spec * (tol / 100);
+        return {
+          planned_nm: plannedNm, planned_ft_lbs: plannedNm * NM_TO_FT_LBS,
+          spec_nm: spec, spec_ft_lbs: spec * NM_TO_FT_LBS, tolerance_pct: tol,
+          min_nm: spec - margin, max_nm: spec + margin, delta_nm: plannedNm - spec,
+          within_tolerance: plannedNm >= spec - margin && plannedNm <= spec + margin
+        };
+      }
+
+      function signed(n) {
+        const v = Number(n);
+        return (v < 0 ? '\u2212' : '+') + Math.abs(v).toFixed(1);
+      }
+
+      // Exact spec / TSB / recall delta for one bay: [{ key, text, decides }].
+      function incidentDiff(round) {
+        const tc = round.tc;
+        const recalls = round.recalls || [];
+        const notes = round.notes || [];
+        const hasRecall = recalls.length > 0;
+        const tsb = notes.find((n) => n.source === 'TSB' && n.applies);
+        const over = tc.planned_nm > tc.max_nm ? tc.planned_nm - tc.max_nm : 0;
+        const under = tc.planned_nm < tc.min_nm ? tc.min_nm - tc.planned_nm : 0;
+        const outOfBand = over > 0 || under > 0;
+        const rows = [];
+
+        rows.push({
+          key: 'Recall',
+          text: hasRecall ? 'Open on this VIN: ' + recalls.join(', ') + '.' : 'No open recall on the fleet record.',
+          decides: hasRecall
+        });
+
+        let tsbText = 'No TSB applies to this vehicle and job.';
+        if (tsb) {
+          tsbText = (tsb.ref || 'TSB') + ' applies to this vehicle and job.';
+          if (tsb.supersedes_nm != null) {
+            const to = Number(tsb.supersedes_nm);
+            tsbText = (tsb.ref || 'TSB') + ' supersedes the manual spec: ' + tc.spec_nm.toFixed(1) + ' Nm \u2192 ' +
+              to.toFixed(1) + ' Nm (\u0394 ' + signed(to - tc.spec_nm) + ' Nm). Planned is ' +
+              signed(tc.planned_nm - to) + ' Nm against the TSB value.';
+          }
+        }
+        rows.push({ key: 'TSB', text: tsbText, decides: !hasRecall && Boolean(tsb) });
+
+        const where = over > 0 ? over.toFixed(1) + ' Nm over the band'
+          : under > 0 ? under.toFixed(1) + ' Nm under the band' : 'inside the band';
+        rows.push({
+          key: 'Torque',
+          text: 'Planned ' + tc.planned_nm.toFixed(1) + ' Nm (' + tc.planned_ft_lbs.toFixed(2) + ' ft-lbs) vs spec ' +
+            tc.spec_nm.toFixed(1) + ' Nm \u00b1' + tc.tolerance_pct + '% (band ' + tc.min_nm.toFixed(1) + '\u2013' +
+            tc.max_nm.toFixed(1) + ' Nm): \u0394 ' + signed(tc.planned_nm - tc.spec_nm) + ' Nm from spec, ' + where + '.',
+          decides: !hasRecall && outOfBand
+        });
+        return rows;
+      }
+
+      return {
+        VERDICTS: VERDICTS, NM_TO_FT_LBS: NM_TO_FT_LBS, SCORE: SCORE,
+        multiplier: multiplier, timeBonus: timeBonus, scoreCall: scoreCall,
+        deriveTorque: deriveTorque, incidentDiff: incidentDiff
+      };
+    })();
+    if (typeof module !== 'undefined') { module.exports = BayRules; }
+  </script>
+
+  <script>
+    (function () {
+      'use strict';
+      const R = BayRules;
+      const $ = (id) => document.getElementById(id);
+      const stage = $('stage');
+      const sheet = $('sheet');
+      const helpDialog = $('help-dialog');
+      const fileInput = $('file-input');
+      const PLACEHOLDER = '__EMBEDDED' + '_JSON__';
+      const CALL_LABEL = { GO: 'Clear the bay', CHECK: 'Hold to verify', STOP: 'Open recall' };
+      const CALL_KEY = { GO: '1', CHECK: '2', STOP: '3' };
+
+      const S = {
+        phase: 'loading',       // loading | blocked | brief | live | result | summary
+        report: null,           // clearance.json (ClearanceReport)
+        campaign: null,         // wave fixture
+        rounds: [],
+        shiftMs: 60000,
+        maxIntegrity: 3,
+        idx: 0,
+        score: 0,
+        streak: 0,
+        bestStreak: 0,
+        integrity: 3,
+        remainingMs: 60000,
+        bayStartMs: 60000,
+        log: [],
+        endReason: null,        // cleared | time | integrity
+        soundOn: false,
+        loadNote: ''
+      };
+
+      /* ---------- helpers ---------- */
+      function esc(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, (ch) => ({
+          '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[ch]));
+      }
+      const nm = (v) => Number(v).toFixed(1) + ' Nm';
+      const ft = (v) => Number(v).toFixed(2) + ' ft-lbs';
+      const secs = (ms) => (Math.max(0, ms) / 1000).toFixed(1) + 's';
+      const helpOpen = () => helpDialog.open;
+
+      /* ---------- sound (Web Audio, off until the player turns it on) ---------- */
+      let audioCtx = null;
+      function tone(freq, startS, durS, type) {
+        if (!S.soundOn) return;
+        try {
+          audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+          const t0 = audioCtx.currentTime + startS;
+          const osc = audioCtx.createOscillator();
+          const gain = audioCtx.createGain();
+          osc.type = type || 'square';
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.0001, t0);
+          gain.gain.exponentialRampToValueAtTime(0.06, t0 + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t0 + durS);
+          osc.connect(gain).connect(audioCtx.destination);
+          osc.start(t0);
+          osc.stop(t0 + durS + 0.02);
+        } catch (err) { /* audio is optional */ }
+      }
+      const sfx = {
+        hit: () => { tone(660, 0, 0.09); tone(990, 0.09, 0.14); },
+        miss: () => { tone(160, 0, 0.28, 'sawtooth'); },
+        tick: () => { tone(880, 0, 0.04); },
+        start: () => { tone(440, 0, 0.08); tone(660, 0.1, 0.08); },
+        end: () => { tone(523, 0, 0.12); tone(392, 0.13, 0.12); tone(262, 0.26, 0.3); }
+      };
+
+      /* ---------- data loading ---------- */
+      function normRound(r, i) {
+        const tc = r.torque_check || R.deriveTorque(r.planned_torque, r.spec_nm, r.tolerance_pct);
+        return {
+          id: r.id || 'BAY-' + String(i + 1).padStart(2, '0'),
+          vin: r.vin, model: r.model, year: r.year, job: r.planned_job,
+          recalls: Array.isArray(r.open_recalls) ? r.open_recalls : [],
+          unit: r.planned_unit || (r.planned_torque && r.planned_torque.unit) || 'Nm',
+          tc: tc,
+          verdict: r.verdict || r.expected_verdict,
+          verified: Boolean(r.torque_check && r.verdict),
+          reasons: Array.isArray(r.reasons) ? r.reasons : [],
+          notes: Array.isArray(r.notes) ? r.notes : [],
+          fromReport: false
+        };
+      }
+
+      function noteFromCitation(text) {
+        const source = /TSB/i.test(text) ? 'TSB' : /RECALL|RCL/i.test(text) ? 'RECALL' : 'MANUAL';
+        return { source: source, ref: 'clearance.json', text: text, applies: true, why: 'Cited by the Python checker for this VIN.' };
+      }
+
+      function roundFromReport(d) {
+        return {
+          id: 'CHECKED', vin: d.vin, model: d.model, year: d.year, job: d.planned_job,
+          recalls: Array.isArray(d.open_recalls) ? d.open_recalls : [],
+          unit: 'Nm', tc: d.torque_check, verdict: d.verdict, verified: true,
+          reasons: Array.isArray(d.reasons) ? d.reasons : [],
+          notes: (Array.isArray(d.citations) ? d.citations : []).map(noteFromCitation),
+          fromReport: true
+        };
+      }
+
+      function buildRounds() {
+        const rounds = ((S.campaign && S.campaign.rounds) || []).map(normRound)
+          .filter((r) => R.VERDICTS.includes(r.verdict) && r.tc && isFinite(r.tc.planned_nm));
+        const d = S.report;
+        if (d && d.torque_check && R.VERDICTS.includes(d.verdict)) {
+          const match = rounds.find((r) => r.vin === d.vin);
+          if (match) {
+            // The checked VIN is in the campaign: the Python report is the authority for that bay.
+            match.tc = d.torque_check;
+            match.unit = 'Nm';
+            match.verdict = d.verdict;
+            match.recalls = Array.isArray(d.open_recalls) ? d.open_recalls : [];
+            match.reasons = Array.isArray(d.reasons) ? d.reasons : [];
+            match.verified = true;
+            match.fromReport = true;
+          } else {
+            rounds.unshift(roundFromReport(d));
+          }
+        }
+        S.rounds = rounds;
+        S.shiftMs = Math.max(5, Number((S.campaign && S.campaign.shift_seconds) || 60)) * 1000;
+        S.maxIntegrity = Math.max(1, Number((S.campaign && S.campaign.integrity) || 3));
+      }
+
+      function ingest(obj) {
+        if (!obj || typeof obj !== 'object') return false;
+        let took = false;
+        if (Array.isArray(obj.rounds)) { S.campaign = obj; took = true; }
+        if (obj.campaign && Array.isArray(obj.campaign.rounds)) { S.campaign = obj.campaign; took = true; }
+        if (obj.vin && obj.torque_check && obj.token_receipt) { S.report = obj; took = true; }
+        return took;
+      }
+
+      function ready() {
+        buildRounds();
+        if (!S.rounds.length) { S.phase = 'blocked'; render(); return; }
+        resetRun();
+      }
+
+      function boot() {
+        const node = $('clearance-data');
+        const raw = node ? node.textContent.trim() : '';
+        if (raw && raw !== PLACEHOLDER) {
+          try {
+            ingest(JSON.parse(raw));
+            ready();
+          } catch (err) {
+            S.loadNote = 'Embedded JSON could not be read: ' + err.message;
+            S.phase = 'blocked';
+            render();
+          }
+          return;
+        }
+        // Un-exported template: try the workspace files, then fall back to the file picker.
+        const get = (url) => fetch(url).then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+        Promise.allSettled([get('../out/clearance.json'), get('../fixtures/waves_campaign.json')]).then((res) => {
+          res.forEach((r) => { if (r.status === 'fulfilled') ingest(r.value); });
+          if (S.campaign && !S.campaign.rounds.some((r) => r.torque_check)) {
+            S.loadNote = 'Wave bays were read from the raw fixture. Their verdicts are UNVERIFIED in this view; run export-html for Python-checked bays.';
+          }
+          ready();
+        });
+      }
+
+      fileInput.addEventListener('change', () => {
+        const files = Array.from(fileInput.files || []);
+        if (!files.length) return;
+        Promise.all(files.map((f) => f.text().then((t) => ({ name: f.name, text: t })))).then((items) => {
+          const bad = [];
+          items.forEach((it) => {
+            try { if (!ingest(JSON.parse(it.text))) bad.push(it.name + ' (not a clearance report or wave fixture)'); }
+            catch (err) { bad.push(it.name + ' (' + err.message + ')'); }
+          });
+          S.loadNote = bad.length ? 'Could not use: ' + bad.join('; ') : 'Loaded: ' + items.map((it) => it.name).join(', ');
+          fileInput.value = '';
+          ready();
+        });
+      });
+
+      /* ---------- game flow ---------- */
+      function resetRun() {
+        S.phase = 'brief';
+        S.idx = 0; S.score = 0; S.streak = 0; S.bestStreak = 0;
+        S.integrity = S.maxIntegrity;
+        S.remainingMs = S.shiftMs; S.bayStartMs = S.shiftMs;
+        S.log = []; S.endReason = null;
+        if (helpOpen()) helpDialog.close();
+        render();
+      }
+
+      function startShift() {
+        if (S.phase !== 'brief' || !S.rounds.length) return;
+        S.phase = 'live';
+        S.bayStartMs = S.remainingMs;
+        sfx.start();
+        render();
+      }
+
+      function makeCall(pick) {
+        if (S.phase !== 'live' || helpOpen()) return;
+        const round = S.rounds[S.idx];
+        const taken = (S.bayStartMs - S.remainingMs) / 1000;
+        const out = R.scoreCall({ score: S.score, streak: S.streak, integrity: S.integrity }, pick, round.verdict, taken);
+        S.score = out.score; S.streak = out.streak; S.integrity = out.integrity;
+        S.bestStreak = Math.max(S.bestStreak, S.streak);
+        S.log.push({ round: round, pick: pick, taken: taken, out: out });
+        S.phase = 'result';
+        (out.correct ? sfx.hit : sfx.miss)();
+        render();
+      }
+
+      function isLastStop() {
+        return S.integrity <= 0 || S.idx + 1 >= S.rounds.length;
+      }
+
+      function advance() {
+        if (S.phase !== 'result') return;
+        if (S.integrity <= 0) { endShift('integrity'); return; }
+        if (S.idx + 1 >= S.rounds.length) { endShift('cleared'); return; }
+        S.idx += 1;
+        S.phase = 'live';
+        S.bayStartMs = S.remainingMs;
+        render();
+      }
+
+      function endShift(reason) {
+        S.endReason = reason;
+        S.phase = 'summary';
+        sfx.end();
+        render();
+      }
+
+      function timeUp() {
+        const round = S.rounds[S.idx];
+        S.log.push({ round: round, pick: null, taken: (S.bayStartMs - S.remainingMs) / 1000, out: null });
+        endShift('time');
+      }
+
+      let lastFrame = 0;
+      let lastTickSecond = -1;
+      function frame(t) {
+        const dt = Math.min(250, t - lastFrame);
+        lastFrame = t;
+        if (S.phase === 'live' && !helpOpen()) {
+          S.remainingMs = Math.max(0, S.remainingMs - dt);
+          paintClock();
+          const whole = Math.ceil(S.remainingMs / 1000);
+          if (whole <= 10 && whole !== lastTickSecond && S.remainingMs > 0) { lastTickSecond = whole; sfx.tick(); }
+          if (S.remainingMs <= 0) timeUp();
+        }
+        requestAnimationFrame(frame);
+      }
+
+      /* ---------- painting ---------- */
+      function paintClock() {
+        const low = S.remainingMs <= 10000;
+        const text = secs(S.remainingMs);
+        document.querySelectorAll('[data-clock]').forEach((el) => {
+          if (el.textContent !== text) el.textContent = text;
+          el.classList.toggle('low', low);
+        });
+        const scale = 'scaleX(' + (S.remainingMs / S.shiftMs).toFixed(4) + ')';
+        document.querySelectorAll('[data-fuse]').forEach((el) => {
+          el.style.transform = scale;
+          el.classList.toggle('low', low);
+        });
+      }
+
+      function paintHud() {
+        $('score').textContent = String(S.score);
+        const next = R.multiplier(S.streak + 1);
+        $('streak').innerHTML = esc(S.streak) + ' <small>next \u00d7' + next + '</small>';
+        const pips = $('integrity');
+        pips.textContent = '\u25cf'.repeat(S.integrity) + '\u25cb'.repeat(Math.max(0, S.maxIntegrity - S.integrity));
+        pips.setAttribute('aria-label', S.integrity + ' of ' + S.maxIntegrity + ' integrity left');
+        const tr = S.report && S.report.token_receipt;
+        $('mode-badge').textContent = !tr ? 'NO RECEIPT' : tr.offline_mode ? 'OFFLINE_MODE' : 'LIVE';
+        const snd = $('btn-sound');
+        snd.textContent = 'Sound: ' + (S.soundOn ? 'on' : 'off');
+        snd.setAttribute('aria-pressed', String(S.soundOn));
+        paintClock();
+      }
+
+      /* ---------- briefing: the instructions ---------- */
+      function briefingHTML() {
+        const n = S.rounds.length;
+        const shift = Math.round(S.shiftMs / 1000);
+        const perBay = n ? Math.max(1, Math.round(shift / n)) : shift;
+        const sc = R.SCORE;
+        return `
+          <div class="brief-grid">
+            <section class="card wide">
+              <h2>How to decide</h2>
+              <p style="margin-bottom:10px;">Work down this ladder. The first rung that matches is your call.</p>
+              <ol class="ladder">
+                <li class="rung STOP">
+                  <span class="rung-call"><kbd>3</kbd> STOP</span>
+                  <span>The fleet record lists an <strong>open recall</strong> on this VIN. Nothing else matters.</span>
+                  <span class="rung-look">Look at: the “Fleet record” line.</span>
+                </li>
+                <li class="rung CHECK">
+                  <span class="rung-call"><kbd>2</kbd> CHECK</span>
+                  <span>No open recall, but <strong>a TSB applies</strong> to this vehicle (same model, same year, same job) <strong>or the planned torque is outside the tolerance band</strong>.</span>
+                  <span class="rung-look">Look at: the TSB note, then the torque gauge.</span>
+                </li>
+                <li class="rung GO">
+                  <span class="rung-call"><kbd>1</kbd> GO</span>
+                  <span>None of the above. Clear the bay.</span>
+                  <span class="rung-look">A planned torque exactly on the edge of the band counts as inside.</span>
+                </li>
+              </ol>
+            </section>
+
+            <section class="card">
+              <h2>Notes that try to mislead you</h2>
+              <ul class="plain-list">
+                <li>A TSB for a <strong>different model year or a different job</strong> does not apply.</li>
+                <li>A TSB that does apply means CHECK <strong>even if the plan already uses the TSB torque</strong>.</li>
+                <li>A recall marked <strong>closed</strong> does not stop the bay. Only the fleet record counts.</li>
+                <li>A service advisor's note <strong>never changes the call</strong>.</li>
+                <li>Some plans are written in <strong>ft-lbs</strong>. The band is shown in both units.</li>
+              </ul>
+            </section>
+
+            <section class="card">
+              <h2>The clock</h2>
+              <ul class="plain-list">
+                <li><strong>${shift} seconds</strong> for <strong>${n} bay${n === 1 ? '' : 's'}</strong>: about ${perBay} seconds each.</li>
+                <li>The clock runs <strong>only while a bay is waiting for your call</strong>. It stops while you read the result.</li>
+                <li>Nothing starts until you press <kbd>Space</kbd>.</li>
+              </ul>
+            </section>
+
+            <section class="card">
+              <h2>Scoring</h2>
+              <ul class="plain-list">
+                <li><strong>Right call: +${sc.base} × your streak.</strong> Second right call in a row is ×2, then ×3, up to ×${sc.maxMultiplier}.</li>
+                <li><strong>Speed bonus:</strong> +${sc.speedPerSecond} for each full second under ${sc.speedWindowS} s, up to +${sc.speedPerSecond * sc.speedWindowS}.</li>
+                <li><strong>Wrong call: −${sc.missPenalty}</strong>, your streak resets, and you lose 1 of ${S.maxIntegrity} integrity. A <strong>Bay Incident Diff</strong> shows what you missed.</li>
+                <li>The shift ends when every bay is called, the clock hits zero, or integrity hits zero.</li>
+              </ul>
+            </section>
+
+            <section class="card">
+              <h2>Controls</h2>
+              <div class="keys">
+                <span><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></span><span>Call GO, CHECK or STOP. You can also tap the buttons.</span>
+                <span><kbd>Space</kbd></span><span>Start the shift, then move to the next bay.</span>
+                <span><kbd>R</kbd></span><span>Reset and start over.</span>
+                <span><kbd>H</kbd></span><span>Reopen these instructions. The clock pauses.</span>
+              </div>
+              <p class="fine">Sound effects are off until you turn them on with the Sound button.</p>
+            </section>
+          </div>`;
+      }
+
+      function briefHTML() {
+        const tr = S.report && S.report.token_receipt;
+        const dataBits = [];
+        dataBits.push(S.report ? 'clearance.json for ' + esc(S.report.vin) + ' (' + esc(S.report.verdict) + ')' : 'BLOCKED: no clearance.json loaded');
+        dataBits.push(S.campaign ? esc(S.campaign.rounds.length) + ' wave bays, synthetic and UNVERIFIED' : 'BLOCKED: wave fixture not loaded, playing the checked bay only');
+        if (tr) dataBits.push(tr.offline_mode ? 'OFFLINE_MODE on' : 'OFFLINE_MODE off (live call)');
+        return `
+          <div class="brief">
+            <div class="brief-hero">
+              <p class="eyebrow">EV pit-crew hazard defusal &amp; torque gauntlet</p>
+              <h1>You are the last check before each EV leaves the bay.</h1>
+              <p>Each bay shows one vehicle, the torque the technician plans to apply, and notes that may conflict.
+                 Read it and call <strong>GO</strong>, <strong>CHECK</strong> or <strong>STOP</strong> before the shift clock runs out.</p>
+            </div>
+            ${briefingHTML()}
+            <div class="callbar">
+              <div class="brief-start">
+                <button class="btn primary" type="button" data-act="start">Start shift <kbd>Space</kbd></button>
+                <p>The clock starts the moment you press it.</p>
+              </div>
+            </div>
+            <div class="data-line">
+              <span>Data: ${dataBits.join(' · ')}</span>
+              <button class="btn" type="button" data-act="load">Load JSON…</button>
+            </div>
+            ${S.loadNote ? `<p class="fine">${esc(S.loadNote)}</p>` : ''}
+          </div>`;
+      }
+
+      function blockedHTML() {
+        return `
+          <section class="card">
+            <p class="eyebrow">BLOCKED</p>
+            <h1 style="font-size:1.4rem;margin:4px 0 8px;">No bay data in this page</h1>
+            <p>This copy has no embedded report, and the browser could not fetch one (that is normal when the file is opened straight from disk).</p>
+            <ol class="plain-list" style="margin:10px 0 14px;">
+              <li>Best: run <code>python -m checker.cli export-html --report out/clearance.json --out out/index.html</code> and open <code>out/index.html</code>.</li>
+              <li>Or load the files here: <code>out/clearance.json</code> and <code>fixtures/waves_campaign.json</code>. You can pick both at once.</li>
+            </ol>
+            <button class="btn primary" type="button" data-act="load">Load JSON…</button>
+            ${S.loadNote ? `<p class="fine">${esc(S.loadNote)}</p>` : ''}
+          </section>`;
+      }
+
+      /* ---------- bay ---------- */
+      function gaugeHTML(tc, revealed) {
+        const lo = tc.spec_nm * (1 - 3 * tc.tolerance_pct / 100);
+        const hi = tc.spec_nm * (1 + 3 * tc.tolerance_pct / 100);
+        const pct = (v) => Math.max(1, Math.min(99, ((v - lo) / Math.max(1e-9, hi - lo)) * 100));
+        const left = pct(tc.min_nm);
+        const width = pct(tc.max_nm) - left;
+        const inBand = tc.planned_nm >= tc.min_nm && tc.planned_nm <= tc.max_nm;
+        return `
+          <div class="gauge ${revealed ? (inBand ? 'in' : 'out') : ''}" role="img"
+               aria-label="Torque gauge: planned ${esc(nm(tc.planned_nm))}, band ${esc(nm(tc.min_nm))} to ${esc(nm(tc.max_nm))}">
+            <div class="gauge-band" style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%;"></div>
+            <div class="gauge-mark" style="left:${pct(tc.planned_nm).toFixed(2)}%;"></div>
+          </div>
+          <div class="gauge-legend"><span>Bright bars = edges of the band</span><span>Marker = planned torque</span></div>`;
+      }
+
+      function bayHTML(round, revealed) {
+        const tc = round.tc;
+        const ftFirst = round.unit === 'ft-lbs';
+        const plannedMain = ftFirst ? ft(tc.planned_ft_lbs) : nm(tc.planned_nm);
+        const plannedAlt = ftFirst ? nm(tc.planned_nm) : ft(tc.planned_ft_lbs);
+        const F = R.NM_TO_FT_LBS;
+        const recallText = round.recalls.length ? esc(round.recalls.join(', ')) : 'None on file';
+        const notes = round.notes.map((n) => `
+          <li class="note ${revealed && !n.applies ? 'off' : ''}">
+            <div class="note-head">
+              <span class="chip">${esc(n.source)}</span>
+              <span class="note-ref">${esc(n.ref)}</span>
+              ${revealed ? `<span class="chip ${n.applies ? 'yes' : 'no'}">${n.applies ? 'APPLIES' : 'DOES NOT APPLY'}</span>` : ''}
+            </div>
+            <p>${esc(n.text)}</p>
+            ${revealed && n.why ? `<p class="note-why">${esc(n.why)}</p>` : ''}
+          </li>`).join('');
+        return `
+          <article class="card bay">
+            <div class="bay-head">
+              <div>
+                <p class="eyebrow">Bay ${S.idx + 1} of ${S.rounds.length}</p>
+                <h1 class="vin">${esc(round.vin)}</h1>
+              </div>
+              <p class="sub">${esc(round.model)} · ${esc(round.year)} · ${esc(round.job)}</p>
+            </div>
+            <div class="bay-grid">
+              <div class="left">
+                <section class="panel">
+                  <h2>Fleet record</h2>
+                  <p>Open recalls: <span class="recall-line">${recallText}</span></p>
+                </section>
+                <section class="panel">
+                  <h2>Torque</h2>
+                  <div class="tq">
+                    <div><span class="tq-k">Planned</span><span class="tq-v big">${esc(plannedMain)}</span><span class="tq-alt">${esc(plannedAlt)}</span></div>
+                    <div><span class="tq-k">Manual spec</span><span class="tq-v">${esc(nm(tc.spec_nm))} ±${esc(tc.tolerance_pct)}%</span><span class="tq-alt">${esc(ft(tc.spec_ft_lbs))}</span></div>
+                    <div><span class="tq-k">Tolerance band</span><span class="tq-v">${esc(Number(tc.min_nm).toFixed(1))}–${esc(nm(tc.max_nm))}</span><span class="tq-alt">${esc((tc.min_nm * F).toFixed(2))}–${esc(ft(tc.max_nm * F))}</span></div>
+                  </div>
+                  ${gaugeHTML(tc, revealed)}
+                </section>
+              </div>
+              <section class="panel">
+                <h2>Notes on this job</h2>
+                <ul class="notes">${notes || '<li class="note">No notes on file.</li>'}</ul>
+              </section>
+            </div>
+          </article>`;
+      }
+
+      function liveHTML() {
+        const round = S.rounds[S.idx];
+        const calls = R.VERDICTS.map((v) => `
+          <button class="call ${v}" type="button" data-act="call" data-verdict="${v}">
+            <b><kbd>${CALL_KEY[v]}</kbd>${v}</b><span>${CALL_LABEL[v]}</span>
+          </button>`).join('');
+        return `
+          ${bayHTML(round, false)}
+          <div class="callbar">
+            <div class="fuse" aria-hidden="true"><div class="fuse-fill" data-fuse></div></div>
+            <div class="calls" role="group" aria-label="Call this bay">${calls}</div>
+            <p class="strip">
+              <span>Open recall → <b>STOP</b> · TSB applies or torque out of band → <b>CHECK</b> · otherwise → <b>GO</b></span>
+              <span class="mono" data-clock>${secs(S.remainingMs)}</span>
+            </p>
+          </div>`;
+      }
+
+      function resultHTML() {
+        const entry = S.log[S.log.length - 1];
+        const round = entry.round;
+        const out = entry.out;
+        const why = round.reasons.length ? round.reasons.join(' ') : '';
+        let panel;
+        if (out.correct) {
+          panel = `
+            <section class="card result" role="status">
+              <h2>Correct: ${esc(round.verdict)}</h2>
+              <p class="result-lead">${esc(why)}</p>
+              <p class="result-math">+${out.points} = ${R.SCORE.base} × ${out.multiplier} streak${out.timeBonus ? ' + ' + out.timeBonus + ' speed' : ''} · called in ${entry.taken.toFixed(1)}s</p>
+            </section>`;
+        } else {
+          const rows = R.incidentDiff(round).map((row) => `
+            <div class="diff-row ${row.decides ? 'decides' : ''}">
+              <dt>${esc(row.key)}</dt>
+              <dd>${esc(row.text)}${row.decides ? '<span class="chip decides">DECIDES THE CALL</span>' : ''}</dd>
+            </div>`).join('');
+          panel = `
+            <section class="card result miss" role="status" aria-labelledby="incident-h">
+              <div class="tape" aria-hidden="true"></div>
+              <h2 id="incident-h">Bay Incident Diff</h2>
+              <p class="result-lead">You called <span class="chip ${esc(entry.pick)}">${esc(entry.pick)}</span>.
+                 This bay needed <span class="chip ${esc(round.verdict)}">${esc(round.verdict)}</span>.</p>
+              <p class="result-math">${out.points === 0 ? '0' : '\u2212' + Math.abs(out.points)} points · streak reset · integrity ${S.integrity} of ${S.maxIntegrity}</p>
+              <dl class="diff">${rows}
+                <div class="diff-row"><dt>Rule</dt><dd>${esc(why)}</dd></div>
+              </dl>
+            </section>`;
+        }
+        const last = isLastStop();
+        const nextLabel = last ? 'See shift summary' : 'Next bay';
+        const nextNote = S.integrity <= 0 ? 'Integrity is gone. The shift ends here.'
+          : last ? 'That was the last bay.' : 'The clock is stopped. Take your time reading.';
+        return `
+          ${panel}
+          ${bayHTML(round, true)}
+          <div class="callbar">
+            <div class="next-row">
+              <button class="btn primary" type="button" data-act="next">${nextLabel} <kbd>Space</kbd></button>
+              <p>${nextNote}</p>
+            </div>
+          </div>`;
+      }
+
+      /* ---------- Shift Summary & Token Receipt Waterfall (also the print sheet) ---------- */
+      function receiptHTML() {
+        const d = S.report;
+        const tr = d && d.token_receipt;
+        const waves = S.campaign ? S.campaign.rounds.length : 0;
+        const verified = S.rounds.some((r) => r.verified && !r.fromReport);
+        const waveLine = waves
+          ? `<p class="fine">${waves} wave bays: synthetic fixture, no model call made, so no receipt exists for them.
+               ${verified ? 'Verdicts computed offline by Python.' : 'Verdicts read from the raw fixture, not Python-checked in this view.'} UNVERIFIED.</p>`
+          : '<p class="fine">BLOCKED: wave fixture not loaded.</p>';
+        if (!tr) {
+          return `<p>BLOCKED: no clearance.json loaded, so there is no token receipt to show.</p>${waveLine}`;
+        }
+        const latency = Number(tr.latency_ms) || 0;
+        const barPct = Math.max(1, Math.min(100, latency / 20));
+        const offline = tr.offline_mode
+          ? 'ON (OFFLINE_MODE=1): deterministic stub, no live model call'
+          : 'OFF (OFFLINE_MODE=0): live Interactions API call, id as recorded by the CLI';
+        return `
+          <div class="wf">
+            <div class="wf-row"><span class="wf-k">model</span><span class="wf-v">${esc(tr.model)}</span></div>
+            <div class="wf-row"><span class="wf-k">thinking_level</span><span class="wf-v">${esc(tr.thinking_level)}</span></div>
+            <div class="wf-row"><span class="wf-k">interaction_id</span><span class="wf-v">${esc(tr.interaction_id)}</span></div>
+            <div class="wf-row"><span class="wf-k">latency_ms</span>
+              <span class="wf-v">${esc(tr.latency_ms)} ms
+                <span class="wf-bar-bg" style="display:block;" aria-hidden="true"><span class="wf-bar" style="display:block;width:${barPct.toFixed(1)}%;"></span></span>
+              </span></div>
+            <div class="wf-row"><span class="wf-k">OFFLINE_MODE</span><span class="wf-v">${esc(offline)}</span></div>
+            <div class="wf-row"><span class="wf-k">reason</span><span class="wf-v">${esc(tr.reason)}</span></div>
+          </div>
+          <p class="fine">One model step: the CLI check that produced clearance.json for ${esc(d.vin)}. Latency bar scale: 0 to 2,000 ms.</p>
+          ${waveLine}`;
+      }
+
+      function checkedBayHTML() {
+        const d = S.report;
+        if (!d) return '<p>BLOCKED: no clearance.json loaded.</p>';
+        const tc = d.torque_check || {};
+        const recalls = Array.isArray(d.open_recalls) && d.open_recalls.length
+          ? esc(d.open_recalls.join(', ')) : 'None in fixture (UNVERIFIED live recall feed)';
+        return `
+          <p><span class="chip ${esc(d.verdict)}">${esc(d.verdict)}</span>
+             <span class="mono" style="font-weight:700;"> ${esc(d.vin)}</span> · ${esc(d.model)} · ${esc(d.year)} · ${esc(d.planned_job)}</p>
+          <p class="fine">Planned ${esc(nm(tc.planned_nm))} (${esc(ft(tc.planned_ft_lbs))}) vs spec ${esc(nm(tc.spec_nm))} ±${esc(tc.tolerance_pct)}%
+             (band ${esc(Number(tc.min_nm).toFixed(1))}–${esc(nm(tc.max_nm))}). Open recalls: ${recalls}.</p>
+          <p class="fine">${esc((d.reasons || []).join(' '))}</p>
+          <ul class="cite">${(d.citations || []).map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`;
+      }
+
+      function renderSheet() {
+        const total = S.rounds.length;
+        const called = S.log.filter((e) => e.pick).length;
+        const correct = S.log.filter((e) => e.out && e.out.correct).length;
+        const done = S.phase === 'summary';
+        const head = !done ? 'Shift in progress'
+          : S.endReason === 'cleared' ? 'Shift complete: all ' + total + ' bays called'
+          : S.endReason === 'integrity' ? 'Bay shut down: integrity lost'
+          : 'Clock ran out: ' + called + ' of ' + total + ' bays called';
+        const sub = !done ? 'This sheet was printed before the shift ended. It is not a completed run.'
+          : S.endReason === 'cleared' ? 'You called every bay with ' + secs(S.remainingMs) + ' left on the clock.'
+          : S.endReason === 'integrity' ? 'Too many wrong calls. The bays you did not reach are listed below.'
+          : 'The bays you did not reach are listed below.';
+        const byRound = new Map(S.log.map((e) => [e.round, e]));
+        const rows = S.rounds.map((r, i) => {
+          const e = byRound.get(r);
+          const call = !e ? '<span class="chip">NOT REACHED</span>'
+            : !e.pick ? '<span class="chip">TIMED OUT</span>'
+            : `<span class="chip ${esc(e.pick)}">${esc(e.pick)}</span>`;
+          const mark = e && e.out ? (e.out.correct ? 'Correct' : 'Wrong') : '';
+          const pts = e && e.out ? (e.out.points > 0 ? '+' + e.out.points : e.out.points < 0 ? '\u2212' + Math.abs(e.out.points) : '0') : '';
+          return `<tr>
+            <td class="num">${i + 1}</td>
+            <td class="vin-cell">${esc(r.vin)}</td>
+            <td>${call} ${mark}</td>
+            <td><span class="chip ${esc(r.verdict)}">${esc(r.verdict)}</span></td>
+            <td class="num col-time">${e && e.pick ? e.taken.toFixed(1) + 's' : ''}</td>
+            <td class="num">${pts}</td>
+          </tr>`;
+        }).join('');
+        const disclaimer = (S.report && S.report.safety_disclaimer) ||
+          'NON-PRODUCTION BUILDATHON DEMO: Synthetic fixtures only. UNVERIFIED live recall feed. Always verify against OEM service manuals and certified technician sign-off before releasing any vehicle.';
+        sheet.innerHTML = `
+          <header class="sheet-head">
+            <p class="eyebrow">Bay Defusal · Shift Summary</p>
+            <h1>${esc(head)}</h1>
+            <p>${esc(sub)}</p>
+          </header>
+          <div class="sum-stats">
+            <div class="sum-stat"><span class="stat-k">Score</span><span class="stat-v">${S.score}</span></div>
+            <div class="sum-stat"><span class="stat-k">Correct calls</span><span class="stat-v">${correct} / ${total}</span></div>
+            <div class="sum-stat"><span class="stat-k">Best streak</span><span class="stat-v">${S.bestStreak}</span></div>
+            <div class="sum-stat"><span class="stat-k">Integrity left</span><span class="stat-v">${S.integrity} / ${S.maxIntegrity}</span></div>
+            <div class="sum-stat"><span class="stat-k">Clock left</span><span class="stat-v">${secs(S.remainingMs)}</span></div>
+          </div>
+          <div class="sheet-actions no-print">
+            <button class="btn primary" type="button" data-act="reset">Play again <kbd>R</kbd></button>
+            <button class="btn" type="button" data-act="print">Print sign-off sheet</button>
+          </div>
+          <section class="card">
+            <h2>Bay log</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th class="num">#</th><th>VIN</th><th>Your call</th><th>Verdict</th><th class="num col-time">Time</th><th class="num">Points</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+          </section>
+          <section class="card">
+            <h2>Token Receipt Waterfall</h2>
+            ${receiptHTML()}
+          </section>
+          <section class="card">
+            <h2>Checked bay (clearance.json)</h2>
+            ${checkedBayHTML()}
+          </section>
+          <p class="disclaimer">${esc(disclaimer)}</p>
+          <div class="signoff print-only">
+            <div>Technician signature</div>
+            <div>Date / Bay ID</div>
+          </div>`;
+      }
+
+      function render() {
+        paintHud();
+        const summary = S.phase === 'summary';
+        stage.hidden = summary;
+        sheet.hidden = !summary;
+        if (summary) {
+          stage.innerHTML = '';
+          renderSheet();
+        } else if (S.phase === 'blocked') {
+          stage.innerHTML = blockedHTML();
+        } else if (S.phase === 'brief') {
+          stage.innerHTML = briefHTML();
+        } else if (S.phase === 'live') {
+          stage.innerHTML = liveHTML();
+        } else if (S.phase === 'result') {
+          stage.innerHTML = resultHTML();
+        }
+        paintClock();
+        (summary ? sheet : stage).focus({ preventScroll: true });
+        window.scrollTo(0, 0);
+      }
+
+      /* ---------- input ---------- */
+      function openHelp() {
+        if (helpOpen() || !S.rounds.length) return;
+        $('help-body').innerHTML = '<p class="eyebrow" style="margin-bottom:10px;">How to play</p>' + briefingHTML();
+        helpDialog.showModal();
+      }
+
+      function toggleSound() {
+        S.soundOn = !S.soundOn;
+        if (S.soundOn) {
+          try {
+            audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+          } catch (err) { S.soundOn = false; }
+          sfx.start();
+        }
+        paintHud();
+      }
+
+      document.addEventListener('click', (ev) => {
+        const el = ev.target.closest('[data-act]');
+        if (!el) return;
+        const act = el.getAttribute('data-act');
+        if (act === 'call') makeCall(el.getAttribute('data-verdict'));
+        else if (act === 'start') startShift();
+        else if (act === 'next') advance();
+        else if (act === 'reset') resetRun();
+        else if (act === 'print') window.print();
+        else if (act === 'help') openHelp();
+        else if (act === 'help-close') helpDialog.close();
+        else if (act === 'sound') toggleSound();
+        else if (act === 'load') fileInput.click();
+      });
+
+      document.addEventListener('keydown', (ev) => {
+        if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+        if (helpOpen()) return; // the dialog handles Esc and its own button
+        const key = ev.key;
+        const onControl = /^(BUTTON|A|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(ev.target.tagName || '');
+        if (key === '1' || key === '2' || key === '3') {
+          ev.preventDefault();
+          makeCall(R.VERDICTS[Number(key) - 1]);
+        } else if (key === ' ' || ev.code === 'Space') {
+          if (onControl) return; // let Space press the focused button
+          ev.preventDefault();
+          if (S.phase === 'brief') startShift();
+          else if (S.phase === 'result') advance();
+        } else if (key === 'r' || key === 'R') {
+          ev.preventDefault();
+          if (S.rounds.length) resetRun();
+        } else if (key === 'h' || key === 'H' || key === '?') {
+          ev.preventDefault();
+          openHelp();
+        }
+      });
+
+      window.addEventListener('beforeprint', renderSheet);
+
+      requestAnimationFrame((t) => { lastFrame = t; requestAnimationFrame(frame); });
+      boot();
+    })();
+  </script>
+</body>
+</html>

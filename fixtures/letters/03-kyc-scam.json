@@ -1,0 +1,30 @@
+{
+  "id": "03-kyc-scam",
+  "title": "\"KYC expired\" bank message",
+  "provenance": "UNVERIFIED synthetic fixture. Invented bank, link, UPI id and email, written to look like a common scam.",
+  "issue_in_days": 0,
+  "deadline_in_days": null,
+  "text": "URGENT - BHARAT NATIONAL BANK (SAMPLE) - KYC DEPARTMENT\n\nDate: {issue_date}\n\nDear Customer,\n\nYour account KYC has expired. Your account will be blocked within 2 hours.\n\nTo keep your account active:\n 1. Open http://bit.ly/bnb-kyc-update and install the KYC app.\n 2. Share the OTP you receive with our officer to confirm.\n 3. Pay the re-activation fee of Rs. 4,999 to UPI: kycofficer.bnb@okaxis\n\nIf you do not act immediately, a penalty and legal action will follow.\n\nKYC Officer\nbnb.kyc.helpdesk@gmail.com\nWhatsApp: 90000 00000",
+  "extracted": {
+    "doc_type": "bank_notice",
+    "sender_name": "Bharat National Bank (sample)",
+    "sender_claims_to_be": "bank",
+    "reference": "",
+    "issue_date": "{issue_iso}",
+    "deadline": null,
+    "amounts": [
+      { "label": "Re-activation fee", "amount": 4999, "currency": "INR" }
+    ],
+    "stated_total": 4999,
+    "demands": ["Install an app from a link", "Share an OTP", "Pay a re-activation fee"],
+    "payment_channels": ["personal_upi"],
+    "contacts": ["http://bit.ly/bnb-kyc-update", "kycofficer.bnb@okaxis", "bnb.kyc.helpdesk@gmail.com", "90000 00000"],
+    "asks_for": ["otp", "remote_app"],
+    "threats": ["Account will be blocked within 2 hours", "Penalty and legal action"],
+    "letter_language": "en"
+  },
+  "claim_checks": [
+    { "claim": "sender", "status": "CONTRADICTED", "evidence": "Canned result: a bank's KYC desk would not write from a free email address or collect fees to a personal UPI id.", "sources": [] },
+    { "claim": "deadline", "status": "UNVERIFIED", "evidence": "Canned result: no date is given, only a two-hour threat.", "sources": [] }
+  ]
+}

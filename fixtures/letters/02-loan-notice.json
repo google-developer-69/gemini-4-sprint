@@ -1,0 +1,31 @@
+{
+  "id": "02-loan-notice",
+  "title": "Loan overdue notice",
+  "provenance": "UNVERIFIED synthetic fixture. Invented lender, loan number and amounts.",
+  "issue_in_days": -4,
+  "deadline_in_days": 5,
+  "text": "GODAVARI GRAMEENA FINANCE LTD. (SAMPLE)\nBranch: Nizamabad\n\nDate: {issue_date}\nLoan A/c: GGF/NZB/2291/24\n\nTo: Sri K. Ramesh\n\nSub: Overdue instalment - final reminder\n\nYour instalment is overdue. Details:\n  Instalment (EMI)                    Rs. 6,200.00\n  Late payment charge                 Rs.   450.00\n  TOTAL TO BE PAID                    Rs. 7,650.00\n\nPay the total at the branch on or before {deadline}, failing which the\naccount may be reported and recovery proceedings may begin.\n\nFor queries contact the field officer: 98480 00000\n\nBranch Manager",
+  "extracted": {
+    "doc_type": "loan_notice",
+    "sender_name": "Godavari Grameena Finance Ltd. (sample)",
+    "sender_claims_to_be": "lender",
+    "reference": "Loan A/c GGF/NZB/2291/24",
+    "issue_date": "{issue_iso}",
+    "deadline": "{deadline_iso}",
+    "amounts": [
+      { "label": "Instalment (EMI)", "amount": 6200, "currency": "INR" },
+      { "label": "Late payment charge", "amount": 450, "currency": "INR" }
+    ],
+    "stated_total": 7650,
+    "demands": ["Pay the overdue total at the branch"],
+    "payment_channels": ["bank_branch"],
+    "contacts": ["98480 00000"],
+    "asks_for": [],
+    "threats": [],
+    "letter_language": "en"
+  },
+  "claim_checks": [
+    { "claim": "sender", "status": "UNVERIFIED", "evidence": "Canned result: only a mobile number for a field officer is printed, with no branch landline or official address to compare.", "sources": [] },
+    { "claim": "deadline", "status": "SUPPORTED", "evidence": "Canned result: the last date falls after the notice date and is stated once.", "sources": [] }
+  ]
+}

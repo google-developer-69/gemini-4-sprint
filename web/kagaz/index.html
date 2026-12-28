@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kagaz — understand any official letter</title>
+  <style>
+    :root {
+      --paper: #f6f1e7;
+      --card: #fffdf8;
+      --line: #d9d0bd;
+      --ink: #1d1b16;
+      --muted: #655e50;
+      --accent: #1f3a8a;
+      --go: #1f7a4d;
+      --check: #a35f00;
+      --stop: #b3261e;
+      --radius: 14px;
+      --sans: "Nirmala UI", "Noto Sans Telugu", "Noto Sans Devanagari", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { overflow-x: hidden; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); font-size: 17px; line-height: 1.5; }
+    h1, h2, h3, p, ul, ol { margin: 0; }
+    ul, ol { padding: 0; list-style: none; }
+    [hidden] { display: none !important; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    .shell { max-width: 780px; margin: 0 auto; padding: 14px 16px 40px; display: grid; gap: 16px; }
+    .shell > *, .verdict > *, .tiles > * { min-width: 0; }
+    .shell { grid-template-columns: minmax(0, 1fr); }
+
+    header.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+    .brand b { font-size: 1.5rem; letter-spacing: -0.01em; }
+    .brand span { color: var(--muted); font-size: 0.95rem; }
+    .mode { font-family: var(--mono); font-size: 0.72rem; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--card); }
+    .langs { display: flex; gap: 6px; }
+    .btn, .lang {
+      min-height: 48px; min-width: 48px; padding: 0 16px; border-radius: 10px; border: 2px solid var(--line);
+      background: var(--card); color: var(--ink); font: inherit; font-weight: 700; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none;
+    }
+    .btn:hover, .lang:hover { border-color: var(--ink); }
+    .lang[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-size: 1.1rem; min-height: 58px; padding: 0 26px; }
+    .btn.primary:hover { filter: brightness(1.12); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; min-width: 0; }
+    .eyebrow { font-size: 0.74rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); }
+    h1.big { font-size: clamp(1.6rem, 6vw, 2.3rem); line-height: 1.15; letter-spacing: -0.01em; }
+    .lead { color: var(--muted); margin-top: 6px; max-width: 56ch; }
+    h2 { font-size: 1.15rem; margin-bottom: 10px; }
+
+    /* intake */
+    .samples { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 620px) { .samples { grid-template-columns: minmax(0, 1fr); } }
+    .sample { text-align: left; padding: 12px; border-radius: 10px; border: 2px solid var(--line); background: #fff; cursor: pointer; font: inherit; color: inherit; min-height: 48px; min-width: 0; }
+    .sample[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+    .sample b { display: block; }
+    .sample pre { margin: 8px 0 0; font-family: var(--mono); font-size: 0.6rem; line-height: 1.35; color: var(--muted); max-height: 92px; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .or { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    textarea, input[type="text"] { width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 10px; border: 2px solid var(--line); background: #fff; font: inherit; color: var(--ink); }
+    textarea { min-height: 120px; margin-top: 12px; font-family: var(--mono); font-size: 0.85rem; }
+    .preview { margin-top: 12px; max-width: 100%; max-height: 260px; border-radius: 10px; border: 1px solid var(--line); }
+    .go-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
+    .hint { color: var(--muted); font-size: 0.9rem; }
+
+    /* relay */
+    .relay { display: grid; gap: 8px; }
+    .leg { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; align-items: start; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: #fff; opacity: 0.5; }
+    .leg.on { opacity: 1; }
+    .dot { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-size: 0.8rem; font-weight: 700; margin-top: 2px; }
+    .leg.on .dot { background: var(--go); border-color: var(--go); color: #fff; }
+    .leg.fail .dot { background: var(--stop); border-color: var(--stop); color: #fff; }
+    .leg.skip .dot { background: var(--line); border-color: var(--line); color: var(--muted); }
+    .leg b { display: block; }
+    .leg small { color: var(--muted); font-family: var(--mono); font-size: 0.74rem; overflow-wrap: anywhere; }
+
+    /* result */
+    .verdict { border-width: 3px; display: grid; gap: 12px; }
+    .verdict.GO { border-color: var(--go); }
+    .verdict.CHECK { border-color: var(--check); }
+    .verdict.STOP { border-color: var(--stop); }
+    .stamp { justify-self: start; padding: 4px 14px; border: 4px solid currentColor; border-radius: 8px; font-weight: 900; font-size: 1.2rem; letter-spacing: 0.12em; transform: rotate(-3deg); }
+    .GO .stamp { color: var(--go); } .CHECK .stamp { color: var(--check); } .STOP .stamp { color: var(--stop); }
+    .headline { font-size: clamp(1.45rem, 5.5vw, 2rem); line-height: 1.25; font-weight: 800; }
+    .explain { display: grid; gap: 6px; font-size: 1.08rem; }
+    .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 560px) { .tiles { grid-template-columns: minmax(0, 1fr); } }
+    .tile { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+    .tile b { display: block; font-size: 1.3rem; overflow-wrap: anywhere; }
+    .tile small { color: var(--muted); }
+    .todo { display: grid; gap: 10px; counter-reset: n; }
+    .todo li { counter-increment: n; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; font-size: 1.12rem; }
+    .todo li::before { content: counter(n); width: 36px; height: 36px; border-radius: 50%; background: var(--ink); color: var(--paper); display: grid; place-items: center; font-weight: 800; }
+    .why { display: grid; gap: 8px; }
+    .why li { padding: 10px 12px; border-radius: 10px; background: #fff; border: 1px solid var(--line); border-left-width: 5px; }
+    .why li.high { border-left-color: var(--stop); } .why li.medium { border-left-color: var(--check); } .why li.info { border-left-color: var(--line); }
+    .chip { display: inline-block; font-family: var(--mono); font-size: 0.7rem; font-weight: 700; padding: 1px 7px; border-radius: 4px; border: 1px solid currentColor; white-space: nowrap; }
+    .chip.SUPPORTED { color: var(--go); } .chip.CONTRADICTED { color: var(--stop); } .chip.UNVERIFIED { color: var(--check); }
+    .checks { display: grid; gap: 8px; margin-top: 10px; }
+    .checks li { font-size: 0.92rem; }
+    .checks small { color: var(--muted); display: block; overflow-wrap: anywhere; }
+    .letter { font-family: var(--mono); font-size: 0.74rem; white-space: pre-wrap; overflow-wrap: anywhere; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px; max-height: 320px; overflow: auto; margin-top: 8px; }
+    .stepcard { width: 100%; max-width: 420px; border-radius: 10px; border: 1px solid var(--line); display: block; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+    .answer { margin-top: 10px; padding: 12px; border-radius: 10px; background: #fff; border: 1px solid var(--line); font-size: 1.05rem; }
+    .talk-log { margin-top: 10px; display: grid; gap: 4px; font-size: 0.95rem; max-height: 180px; overflow: auto; }
+    .talk-log b { color: var(--accent); }
+    details summary { min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+    td { font-family: var(--mono); overflow-wrap: anywhere; }
+    td.num { text-align: right; white-space: nowrap; }
+    td:first-child { white-space: nowrap; }
+    .markers { display: grid; gap: 4px; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); margin-top: 10px; }
+    .disclaimer { font-size: 0.86rem; color: var(--muted); border-top: 1px solid var(--line); padding-top: 12px; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+    @media print { .top, .no-print { display: none !important; } body { background: #fff; } }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <div class="brand"><b>Kagaz</b><span>కాగితం · काग़ज़ · paper</span><span class="mode" id="mode">…</span></div>
+      <div class="langs" id="langs" role="group" aria-label="Language"></div>
+    </header>
+
+    <main id="intake">
+      <section>
+        <p class="eyebrow">Understand any official letter</p>
+        <h1 class="big" data-t="hero">Show me the letter. I will tell you what it is, whether it is real, and what to do.</h1>
+      </section>
+      <section class="card" style="margin-top:16px;">
+        <h2 data-t="pick">Pick a sample letter</h2>
+        <div class="samples" id="samples"></div>
+        <div class="or">
+          <button class="btn" type="button" id="btn-photo" data-t="photo">Take or upload a photo</button>
+          <button class="btn" type="button" id="btn-paste" data-t="paste">Paste the text</button>
+          <input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden />
+        </div>
+        <img id="preview" class="preview" alt="Your photo of the letter" hidden />
+        <textarea id="paste" placeholder="Paste the letter's text here" aria-label="Letter text" hidden></textarea>
+        <div class="go-row">
+          <button class="btn primary" type="button" id="btn-check" data-t="check" disabled>Check this letter</button>
+          <p class="hint" id="intake-hint"></p>
+        </div>
+      </section>
+    </main>
+
+    <section id="relay-wrap" class="card" hidden>
+      <p class="eyebrow">Checking</p>
+      <h2 style="margin-top:4px;">Each step goes to the cheapest model that can do it</h2>
+      <ol class="relay" id="relay"></ol>
+    </section>
+
+    <main id="result" hidden tabindex="-1">
+      <section class="card verdict" id="verdict">
+        <span class="stamp" id="stamp"></span>
+        <p class="headline" id="headline"></p>
+        <div class="explain" id="explain"></div>
+        <div class="tiles">
+          <div class="tile"><small data-t="deadline">Deadline</small><b id="t-deadline">—</b><small id="t-days"></small></div>
+          <div class="tile"><small data-t="amount">Amount</small><b id="t-amount">—</b></div>
+          <div class="tile"><small data-t="sender">From</small><b id="t-sender" style="font-size:1rem;">—</b></div>
+        </div>
+        <div class="row no-print">
+          <button class="btn" type="button" id="btn-read" data-t="listen">Read aloud</button>
+          <button class="btn" type="button" id="btn-talk">Talk about this letter</button>
+          <button class="btn" type="button" id="btn-translate">Translate at the counter</button>
+        </div>
+        <p class="hint" id="voice-hint"></p>
+        <div class="talk-log" id="talk-log" aria-live="polite"></div>
+      </section>
+
+      <section class="card" style="margin-top:16px;">
+        <h2 data-t="todo">What to do</h2>
+        <ol class="todo" id="todo"></ol>
+      </section>
+
+      <section class="card" style="margin-top:16px;">
+        <h2 data-t="why">Why</h2>
+        <ul class="why" id="why"></ul>
+        <ul class="checks" id="checks"></ul>
+        <details><summary>The letter as read</summary><div class="letter" id="letter"></div></details>
+      </section>
+
+      <section class="card" style="margin-top:16px;">
+        <h2>Picture card to keep or share</h2>
+        <img id="stepcard" class="stepcard" alt="Picture card with the steps" />
+        <p class="hint" id="card-note" style="margin-top:6px;"></p>
+        <div class="row no-print" id="downloads"></div>
+      </section>
+
+      <section class="card no-print" style="margin-top:16px;">
+        <h2 data-t="ask">Ask a question</h2>
+        <form id="ask-form" class="row" style="margin-top:0;">
+          <input type="text" id="ask-input" aria-label="Your question" style="flex:1 1 220px;" />
+          <button class="btn" type="submit">Ask</button>
+        </form>
+        <div class="answer" id="answer" hidden aria-live="polite"></div>
+      </section>
+
+      <section class="card" style="margin-top:16px;">
+        <h2>Receipt: which model did what</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Stage</th><th>Model</th><th>Thinking</th><th>interaction_id</th><th>Latency</th><th>Tokens in / out</th><th>Est. cost</th></tr></thead>
+            <tbody id="receipt"></tbody>
+          </table>
+        </div>
+        <p class="hint" id="receipt-note" style="margin-top:8px;"></p>
+        <div class="markers" id="markers"></div>
+      </section>
+
+      <p class="disclaimer" id="disclaimer" style="margin-top:16px;"></p>
+      <div class="row no-print"><button class="btn primary" type="button" id="btn-again" data-t="another">Check another letter</button></div>
+    </main>
+  </div>
+
+  <script>
+  (function () {
+    'use strict';
+    const $ = (id) => document.getElementById(id);
+    const T = {
+      hero: { en: 'Show me the letter. I will tell you what it is, whether it is real, and what to do.', hi: 'पत्र दिखाइए। मैं बताऊँगा कि यह क्या है, असली है या नहीं, और आगे क्या करना है।', te: 'లేఖను చూపించండి. అది ఏమిటో, నిజమైనదో కాదో, ఏం చేయాలో నేను చెబుతాను.' },
+      pick: { en: 'Pick a sample letter', hi: 'कोई नमूना पत्र चुनें', te: 'ఒక నమూనా లేఖను ఎంచుకోండి' },
+      photo: { en: 'Take or upload a photo', hi: 'फ़ोटो लें या अपलोड करें', te: 'ఫోటో తీయండి లేదా అప్‌లోడ్ చేయండి' },
+      paste: { en: 'Paste the text', hi: 'पाठ चिपकाएँ', te: 'పాఠాన్ని పేస్ట్ చేయండి' },
+      check: { en: 'Check this letter', hi: 'इस पत्र की जाँच करें', te: 'ఈ లేఖను తనిఖీ చేయండి' },
+      deadline: { en: 'Deadline', hi: 'अंतिम तारीख', te: 'చివరి తేదీ' },
+      amount: { en: 'Amount', hi: 'रक़म', te: 'మొత్తం' },
+      sender: { en: 'From', hi: 'भेजने वाला', te: 'పంపినవారు' },
+      todo: { en: 'What to do', hi: 'क्या करें', te: 'ఏం చేయాలి' },
+      why: { en: 'Why', hi: 'क्यों', te: 'ఎందుకు' },
+      listen: { en: 'Read aloud', hi: 'पढ़कर सुनाएँ', te: 'చదివి వినిపించు' },
+      ask: { en: 'Ask a question', hi: 'सवाल पूछें', te: 'ప్రశ్న అడగండి' },
+      another: { en: 'Check another letter', hi: 'दूसरा पत्र जाँचें', te: 'మరో లేఖను తనిఖీ చేయండి' },
+      days: { en: 'days left', hi: 'दिन बचे', te: 'రోజులు మిగిలాయి' },
+      passed: { en: 'already passed', hi: 'निकल चुकी है', te: 'దాటిపోయింది' },
+      none: { en: 'not written', hi: 'नहीं लिखी', te: 'రాయలేదు' }
+    };
+    const STAMP = { GO: 'GENUINE', CHECK: 'CHECK FIRST', STOP: 'SCAM RISK' };
+    const LEGS = [
+      ['triage', 'lite', 'Sort', 'What kind of letter is this, and how much is at stake?'],
+      ['read', 'hydrogen', 'Read', 'Transcribe the letter and pull out the facts.'],
+      ['claims', 'helium', 'Check 3 claims in parallel', 'Sender, amounts and deadline, one sub-agent each.'],
+      ['rules', 'python', 'Decide', 'Fixed rules in Python add the sums, count the days and set the verdict.'],
+      ['explain', 'neon', 'Explain', 'Plain words in your language, with search and the rulebook.'],
+      ['verify', 'carbon', 'Second opinion', 'Slow background check. Runs only when the letter is risky.'],
+      ['card', 'image', 'Picture card', 'Steps as pictures for someone who cannot read.'],
+      ['packet', 'agent', 'Reply packet', 'Optional managed agent. A local packet is always built.']
+    ];
+    const S = { cfg: null, lang: 'en', pick: null, image: null, case: null, voice: null };
+    const t = (key) => (T[key] && (T[key][S.lang] || T[key].en)) || key;
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+    const api = (path, body) => fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)
+      .then((r) => r.json().then((j) => { if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status)); return j; }));
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const inr = (n) => '₹' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+
+    function applyLanguage() {
+      document.documentElement.lang = S.lang;
+      document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = t(n.dataset.t); });
+      document.querySelectorAll('.lang').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lang === S.lang)));
+    }
+
+    function refreshIntake() {
+      const ready = Boolean(S.pick || S.image || (!$('paste').hidden && $('paste').value.trim()));
+      $('btn-check').disabled = !ready;
+      $('intake-hint').textContent = S.image && S.cfg.offline_mode ? 'Offline mode cannot read photos. Use a sample or paste the text.' : '';
+    }
+
+    function renderIntake() {
+      const box = $('samples');
+      box.textContent = '';
+      S.cfg.fixtures.forEach((f) => {
+        const b = el('button', 'sample');
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(S.pick === f.id));
+        b.append(el('b', '', f.title), el('pre', '', f.text));
+        b.addEventListener('click', () => { S.pick = f.id; S.image = null; $('preview').hidden = true; $('paste').hidden = true; renderIntake(); });
+        box.append(b);
+      });
+      refreshIntake();
+    }
+
+    /* ---------- run a case ---------- */
+    function relaySkeleton() {
+      const list = $('relay');
+      list.textContent = '';
+      LEGS.forEach(([stage, role, title, what]) => {
+        const li = el('li', 'leg');
+        li.dataset.stage = stage;
+        const model = role === 'python' ? 'Python rules' : role === 'agent' ? (S.cfg.agent || 'managed agent (off)') : S.cfg.models[role];
+        const body = el('div');
+        body.append(el('b', '', title + ' · ' + model), el('span', '', what), el('small', '', ''));
+        li.append(el('span', 'dot', ''), body);
+        list.append(li);
+      });
+    }
+
+    function paintLeg(c, stage) {
+      const li = document.querySelector('.leg[data-stage="' + stage + '"]');
+      const steps = c.steps.filter((s) => s.stage === stage || s.stage.startsWith(stage + ':'));
+      const small = li.querySelector('small');
+      li.classList.add('on');
+      if (stage === 'rules') { li.querySelector('.dot').textContent = '✓'; small.textContent = 'verdict ' + c.verdict; return; }
+      if (!steps.length) { li.classList.add('skip'); li.querySelector('.dot').textContent = '–'; small.textContent = 'not needed for this letter'; return; }
+      const failed = steps.some((s) => s.note.startsWith('FAILED'));
+      li.classList.toggle('fail', failed);
+      li.querySelector('.dot').textContent = failed ? '!' : '✓';
+      small.textContent = steps.map((s) => s.note || (s.interaction_id + ' · ' + Math.round(s.latency_ms) + ' ms')).join(' | ');
+    }
+
+    async function runCase() {
+      const body = { language: S.lang };
+      if (S.pick) body.fixture_id = S.pick;
+      else if (S.image) { body.image_b64 = S.image.b64; body.image_mime = S.image.mime; }
+      else body.text = $('paste').value;
+      $('intake').hidden = true; $('result').hidden = true; $('relay-wrap').hidden = false;
+      relaySkeleton();
+      window.scrollTo(0, 0);
+      let c;
+      try {
+        const { id } = await api('/api/case', body);
+        const shown = new Set();
+        for (;;) {
+          c = await api('/api/case/' + id);
+          for (const [stage] of LEGS) {
+            if (!shown.has(stage) && (c.done || c.progress.includes(stage))) { shown.add(stage); paintLeg(c, stage); await sleep(260); }
+          }
+          if (c.done) break;
+          await sleep(500);
+        }
+      } catch (err) {
+        $('relay').append(el('li', 'leg on fail', 'Could not check the letter: ' + err.message));
+        $('intake').hidden = false;
+        return;
+      }
+      S.case = c;
+      renderResult();
+    }
+
+    /* ---------- result ---------- */
+    function receiptRows(steps) {
+      const body = $('receipt');
+      body.textContent = '';
+      let cost = 0, priced = 0;
+      steps.forEach((s) => {
+        const tr = el('tr');
+        const tokens = s.input_tokens == null ? '—' : s.input_tokens + ' / ' + s.output_tokens;
+        if (s.est_cost_usd != null) { cost += s.est_cost_usd; priced += 1; }
+        [s.stage, s.model, s.thinking_level || '—', s.interaction_id, Math.round(s.latency_ms) + ' ms', tokens,
+          s.est_cost_usd == null ? '—' : '$' + s.est_cost_usd.toFixed(5)].forEach((v, i) => tr.append(el('td', i > 3 ? 'num' : '', v)));
+        body.append(tr);
+      });
+      const offline = steps.every((s) => s.offline_mode);
+      $('receipt-note').textContent = offline
+        ? 'OFFLINE_MODE is on: no Gemini call was made, so there are no interaction ids, tokens or costs to show.'
+        : priced ? 'Estimated cost of this case: $' + cost.toFixed(5) + ' (deck list prices; ' + priced + ' priced calls).'
+        : 'Live calls were made but the API returned no token usage, so no cost is shown.';
+    }
+
+    function renderResult() {
+      const c = S.case, f = c.facts;
+      $('relay-wrap').hidden = true;
+      $('verdict').className = 'card verdict ' + c.verdict;
+      $('stamp').textContent = STAMP[c.verdict];
+      $('headline').textContent = c.headline;
+      const ex = $('explain'); ex.textContent = '';
+      c.explanation.forEach((line) => ex.append(el('p', '', line)));
+      $('t-deadline').textContent = f.deadline ? new Date(f.deadline + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+      $('t-days').textContent = c.days_left == null ? t('none') : c.days_left < 0 ? t('passed') : c.days_left + ' ' + t('days');
+      $('t-amount').textContent = c.total == null ? '—' : inr(c.total);
+      $('t-sender').textContent = f.sender_name || '—';
+
+      const todo = $('todo'); todo.textContent = '';
+      c.next_steps.forEach((s) => todo.append(el('li', '', s.text)));
+      const why = $('why'); why.textContent = '';
+      if (!c.flags.length) why.append(el('li', 'info', 'No warning signs were found.'));
+      c.flags.forEach((fl) => why.append(el('li', fl.severity, fl.text)));
+      const checks = $('checks'); checks.textContent = '';
+      c.checks.forEach((k) => {
+        const li = el('li');
+        li.append(el('span', 'chip ' + k.status, k.status), document.createTextNode(' ' + k.claim + ': ' + k.evidence));
+        li.append(el('small', '', 'checked by ' + k.checked_by + (k.sources.length ? ' · ' + k.sources.join(' · ') : ' · no source')));
+        checks.append(li);
+      });
+      $('letter').textContent = c.letter_text || '(no text)';
+
+      const img = $('stepcard');
+      if (c.card_image_b64) { img.src = 'data:' + c.card_image_mime + ';base64,' + c.card_image_b64; $('card-note').textContent = 'Drawn by ' + S.cfg.models.image + '.'; }
+      else { img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(c.card_svg); $('card-note').textContent = 'Built locally from fixed wording' + (S.cfg.offline_mode ? ' (offline: the image model was not called).' : '.'); }
+      const dl = $('downloads'); dl.textContent = '';
+      const cardLink = el('a', 'btn', 'Download card');
+      cardLink.href = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(c.card_svg); cardLink.download = 'kagaz-card.svg';
+      dl.append(cardLink);
+      Object.keys(c.packet).forEach((name) => { const a = el('a', 'btn', name); a.href = '/api/case/' + c.id + '/packet/' + name; a.download = name; dl.append(a); });
+
+      receiptRows(c.steps);
+      const m = $('markers'); m.textContent = '';
+      c.markers.forEach((x) => m.append(el('span', '', x)));
+      $('disclaimer').textContent = c.disclaimer;
+      $('answer').hidden = true; $('ask-input').value = ''; $('talk-log').textContent = '';
+      const v = S.cfg.voice;
+      $('btn-talk').disabled = !v.talk; $('btn-translate').disabled = !v.translate;
+      $('voice-hint').textContent = v.talk && v.translate ? 'Voice uses Gemini Live. "Read aloud" uses your browser\'s own voice.'
+        : 'BLOCKED: live voice needs OFFLINE_MODE=0, GEMINI_API_KEY, MODEL_LIVE and MODEL_LIVE_TRANSLATE. "Read aloud" uses your browser\'s own voice, not Gemini.';
+      $('result').hidden = false;
+      $('result').focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
+
+    /* ---------- read aloud (browser voice, clearly not Gemini) ---------- */
+    $('btn-read').addEventListener('click', () => {
+      if (!('speechSynthesis' in window)) { $('voice-hint').textContent = 'This browser has no built-in voice.'; return; }
+      speechSynthesis.cancel();
+      const c = S.case;
+      const u = new SpeechSynthesisUtterance([c.headline].concat(c.explanation, c.next_steps.map((s) => s.text)).join(' '));
+      u.lang = { en: 'en-IN', hi: 'hi-IN', te: 'te-IN' }[c.language];
+      speechSynthesis.speak(u);
+    });
+
+    /* ---------- live voice (Gemini Live over the local bridge) ---------- */
+    function stopVoice() {
+      const v = S.voice; if (!v) return;
+      try { v.ws.close(); } catch (e) {}
+      try { v.node.disconnect(); v.src.disconnect(); } catch (e) {}
+      v.stream.getTracks().forEach((tr) => tr.stop());
+      v.inCtx.close(); v.outCtx.close();
+      S.voice = null;
+      $('btn-talk').textContent = 'Talk about this letter'; $('btn-translate').textContent = 'Translate at the counter';
+    }
+
+    async function startVoice(mode) {
+      if (S.voice) { stopVoice(); return; }
+      const log = $('talk-log');
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        const inCtx = new AudioContext({ sampleRate: 16000 });
+        const outCtx = new AudioContext({ sampleRate: 24000 });
+        const ws = new WebSocket('ws://' + location.hostname + ':' + S.cfg.voice.port);
+        ws.binaryType = 'arraybuffer';
+        const src = inCtx.createMediaStreamSource(stream);
+        const node = inCtx.createScriptProcessor(2048, 1, 1);
+        let playAt = 0; const playing = new Set();
+        ws.onopen = () => {
+          const c = S.case;
+          ws.send(JSON.stringify({ mode: mode, language: c.language, other: c.language === 'en' ? 'hi' : 'en',
+            case: { verdict: c.verdict, headline: c.headline, explanation: c.explanation, steps: c.next_steps.map((s) => s.text), facts: c.facts, flags: c.flags.map((f) => f.text) } }));
+          node.onaudioprocess = (ev) => {
+            if (ws.readyState !== 1) return;
+            const input = ev.inputBuffer.getChannelData(0), pcm = new Int16Array(input.length);
+            for (let i = 0; i < input.length; i++) pcm[i] = Math.max(-1, Math.min(1, input[i])) * 0x7fff;
+            ws.send(pcm.buffer);
+          };
+          src.connect(node); node.connect(inCtx.destination);
+        };
+        ws.onmessage = (ev) => {
+          if (typeof ev.data === 'string') {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'interrupted') { playing.forEach((n) => { try { n.stop(); } catch (e) {} }); playing.clear(); playAt = 0; }
+            else if (msg.type === 'text') { const p = el('p'); p.append(el('b', '', msg.who === 'you' ? 'You: ' : 'Kagaz: '), document.createTextNode(msg.text)); log.append(p); log.scrollTop = log.scrollHeight; }
+            else if (msg.type === 'error') { log.append(el('p', '', msg.text)); stopVoice(); }
+            return;
+          }
+          const pcm = new Int16Array(ev.data), buf = outCtx.createBuffer(1, pcm.length, 24000), ch = buf.getChannelData(0);
+          for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 0x8000;
+          const n = outCtx.createBufferSource(); n.buffer = buf; n.connect(outCtx.destination);
+          playAt = Math.max(playAt, outCtx.currentTime + 0.02); n.start(playAt); playAt += buf.duration;
+          playing.add(n); n.onended = () => playing.delete(n);
+        };
+        ws.onclose = () => { if (S.voice) stopVoice(); };
+        S.voice = { ws, stream, inCtx, outCtx, src, node };
+        $(mode === 'talk' ? 'btn-talk' : 'btn-translate').textContent = 'Stop';
+      } catch (err) { log.append(el('p', '', 'Voice could not start: ' + err.message)); }
+    }
+    $('btn-talk').addEventListener('click', () => startVoice('talk'));
+    $('btn-translate').addEventListener('click', () => startVoice('translate'));
+
+    /* ---------- intake events ---------- */
+    $('btn-photo').addEventListener('click', () => $('file').click());
+    $('file').addEventListener('change', () => {
+      const file = $('file').files[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = String(reader.result);
+        S.image = { b64: url.slice(url.indexOf(',') + 1), mime: file.type || 'image/jpeg' }; S.pick = null;
+        $('preview').src = url; $('preview').hidden = false; $('paste').hidden = true; renderIntake();
+      };
+      reader.readAsDataURL(file); $('file').value = '';
+    });
+    $('btn-paste').addEventListener('click', () => { S.pick = null; S.image = null; $('preview').hidden = true; $('paste').hidden = false; renderIntake(); $('paste').focus(); });
+    $('paste').addEventListener('input', refreshIntake);
+    $('btn-check').addEventListener('click', runCase);
+    $('btn-again').addEventListener('click', () => { stopVoice(); if ('speechSynthesis' in window) speechSynthesis.cancel(); $('result').hidden = true; $('intake').hidden = false; window.scrollTo(0, 0); });
+    $('ask-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const q = $('ask-input').value.trim(); if (!q) return;
+      const box = $('answer'); box.hidden = false; box.textContent = '…';
+      try { const r = await api('/api/ask', { case_id: S.case.id, question: q }); box.textContent = r.answer; receiptRows(r.steps); }
+      catch (err) { box.textContent = 'Could not answer: ' + err.message; }
+    });
+
+    api('/api/config').then((cfg) => {
+      S.cfg = cfg;
+      $('mode').textContent = cfg.offline_mode ? 'OFFLINE_MODE' : 'LIVE';
+      const langs = $('langs');
+      Object.entries(cfg.languages).forEach(([code, name]) => {
+        const b = el('button', 'lang', name); b.type = 'button'; b.dataset.lang = code;
+        b.addEventListener('click', () => { S.lang = code; applyLanguage(); });
+        langs.append(b);
+      });
+      applyLanguage(); renderIntake();
+    }).catch((err) => { $('intake').append(el('p', 'hint', 'BLOCKED: the Kagaz server is not answering (' + err.message + '). Start it with: python -m kagaz.cli serve')); });
+  })();
+  </script>
+</body>
+</html>
