@@ -1,0 +1,13 @@
+# Secrets and local env: never commit
+.env
+.env.*
+*.key
+*.pem
+credentials.json
+
+# Tooling
+node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.playwright-mcp/

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <title>Tidebreak — grab the loot, beat the tide</title>
+  <meta name="description" content="A 3D island extraction run in your browser. Grab loot, dodge sentries, and reach the boat before the tide takes the island." />
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0c1422; color: #f4efe6; font-family: 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif; overscroll-behavior: none; }
+    #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    #ui { position: fixed; inset: 0; pointer-events: none; }
+    #boot-note { position: fixed; inset: 0; display: none; place-items: center; padding: 24px; text-align: center; background: #0c1422; z-index: 50; }
+    #boot-note.show { display: grid; }
+    #boot-note div { max-width: 520px; line-height: 1.5; }
+    #boot-note code { display: block; margin: 12px 0; padding: 12px; border-radius: 8px; background: rgba(244, 239, 230, 0.1); font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+  </style>
+  <link rel="stylesheet" href="src/ui.css" />
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+  <canvas id="game" aria-label="Tidebreak game view"></canvas>
+  <div id="ui"></div>
+  <div id="boot-note" role="alert"><div>
+    <h1>Tidebreak could not start</h1>
+    <p id="boot-reason">The game is made of JavaScript modules, which browsers only load from a web server, not from a file opened directly.</p>
+    <p>From the <b>tidebreak</b> folder, run:</p>
+    <code>python play.py</code>
+    <p>It starts a local server and opens the game.</p>
+  </div></div>
+  <noscript>Tidebreak needs JavaScript.</noscript>
+  <script>
+    // If the modules fail (file:// or a script error), say so instead of showing a blank page.
+    window.addEventListener('error', function (e) {
+      if (window.__tidebreak) return;
+      var p = document.getElementById('boot-reason');
+      if (location.protocol !== 'file:' && e && e.message) p.textContent = 'Error: ' + e.message;
+      document.getElementById('boot-note').classList.add('show');
+    }, true);
+    setTimeout(function () { if (!window.__tidebreak) document.getElementById('boot-note').classList.add('show'); }, 4000);
+  </script>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

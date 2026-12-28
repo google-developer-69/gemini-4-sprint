@@ -1,0 +1,13 @@
+{
+  "name": "tidebreak",
+  "private": true,
+  "type": "module",
+  "description": "Tidebreak: a 3D island extraction run for the browser",
+  "scripts": {
+    "test": "node tests/run.mjs",
+    "serve": "python -m http.server 8790"
+  },
+  "devDependencies": {
+    "three": "^0.170.0"
+  }
+}
