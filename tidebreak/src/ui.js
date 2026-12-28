@@ -1,7 +1,10 @@
-// Tidebreak interface: title, customise, HUD, pause and result screens, flashes and toasts.
+// Tidebreak interface: title, customise, settings, HUD, pause and result screens, flashes and toasts.
 // Browser-only, but importing it in Node is safe: the DOM is only touched inside createUI.
 
-import { CFG, PALETTE, CSS, LOOKS, normaliseLook } from './config.js';
+import {
+  CFG, PALETTE, CSS, LOOKS, normaliseLook,
+  WEAPON, DIFFICULTIES, difficultyById, SETTINGS, normaliseSettings
+} from './config.js';
 import { clamp } from './util.js';
 
 const URGENT_SECONDS = 30;       // the clock turns urgent from here down
@@ -11,10 +14,20 @@ const TOAST_MS = 2400;
 const TOAST_FADE_MS = 350;
 const MAX_TOASTS = 3;
 const FLASH_MS = { hurt: 600, pickup: 600, spotted: 1400, emp: 800, lost: 900 };
+const HIT_MS = { hit: 160, weak: 220, kill: 340 };
 const ALERT_TEXT = ['CALM', 'SUSPICIOUS', 'HUNTED'];
+const KILL_SCORE = 50;           // points per sentry destroyed (the coordinator's score formula)
+const LOW_MAG = 3;               // rounds left at which the ammo counter turns to a warning
+const STRIP_HALF = 100 * Math.PI / 180; // bearing shown at the ends of the compass strip
+const MARK_FADE = 150;           // metres over which a marker fades to its dimmest
+const GAP_MIN = 4, GAP_MIN_AIM = 2, GAP_MAX = 44; // crosshair gap limits, px
+const AIM_TIGHTEN = 0.75;
+const DEFAULT_VIEW_HEIGHT = 800;
 
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 const now = () => Date.now();
+const whole = (x) => Math.max(0, Math.round(Number(x) || 0));
+const own = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
 
 /** 125 -> "2:05". Rounds up so the clock reads 0:00 only when time is really out. */
 export function formatClock(seconds) {
@@ -30,6 +43,47 @@ export function formatValue(n) {
 /** 0 calm, 1 suspicious, 2 hunted. */
 export function alertLevel(alert) {
   return alert >= 0.75 ? 2 : alert >= 0.2 ? 1 : 0;
+}
+
+/** A difficulty's aimAssist (0..1) in a word. */
+export function aimAssistWord(a) {
+  return a >= 0.75 ? 'Strong' : a >= 0.3 ? 'Light' : a > 0 ? 'Minimal' : 'None';
+}
+
+/** 1.5 -> "×1.5", 4 -> "×4". */
+export function formatMult(m) {
+  return `\u00d7${Number((Number(m) || 0).toFixed(2))}`;
+}
+
+/** What a difficulty means in numbers, as short phrases taken from its config entry. */
+export function difficultyFacts(d) {
+  return [
+    `${formatClock(d.runSeconds)} clock`,
+    `${d.sentries} sentries`,
+    d.infiniteAmmo ? 'unlimited ammo' : 'find ammo',
+    `aim assist: ${aimAssistWord(d.aimAssist)}`,
+    `score ${formatMult(d.scoreMult)}`
+  ];
+}
+
+const SETTING_FORMAT = {
+  sensitivity: (v) => `${v.toFixed(2)}x`,
+  fov: (v) => `${Math.round(v)}\u00b0`,
+  volume: (v) => `${Math.round(v * 100)}%`
+};
+const decimalsOf = (step) => { const s = String(step || 1); const i = s.indexOf('.'); return i < 0 ? 0 : s.length - i - 1; };
+
+/** The value of a slider setting as shown beside it: "1.00x", "62°", "80%". */
+export function formatSetting(key, value) {
+  const v = Number(value) || 0;
+  if (own(SETTING_FORMAT, key)) return SETTING_FORMAT[key](v);
+  return v.toFixed(decimalsOf(SETTINGS[key] && SETTINGS[key].step));
+}
+
+/** Crosshair gap in pixels for a spread in radians. */
+export function crosshairGap(spread, aiming, pxPerRad) {
+  const px = (Number(spread) || 0) * pxPerRad * (aiming ? AIM_TIGHTEN : 1);
+  return Math.round(clamp(px, aiming ? GAP_MIN_AIM : GAP_MIN, GAP_MAX));
 }
 
 const OUTCOMES = {
@@ -51,26 +105,33 @@ const ICONS = {
   eye: SVG('<path d="M2 12s3.6-6.5 10-6.500S22 12 22 12s-3.600 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="2.600"/>')
 };
 
+// Laid out as a tight four-column key grid on wide screens, so neighbours read as pairs.
 const KEY_ROWS = [
-  [['W', 'A', 'S', 'D'], 'Move'],
-  [['Mouse'], 'Look around'],
+  [['WASD'], 'Move'],
+  [['Mouse'], 'Look'],
+  [['Left mouse'], 'Fire'],
+  [['Right mouse'], 'Aim'],
+  [['R'], 'Reload'],
+  [['Space'], 'Jump'],
   [['Shift'], 'Sprint (loud)'],
   [['C'], 'Crouch (quiet)'],
-  [['Space'], 'Jump'],
-  [['E'], 'Hold to open crates and to board the boat'],
-  [['Q'], `EMP: stuns nearby sentries (${CFG.EMP.CHARGES} charges)`],
+  [['E'], 'Hold: open, stash, leave'],
+  [['Q'], `EMP stun (${CFG.EMP.CHARGES} charges)`],
   [['Esc'], 'Pause'],
   [['M'], 'Mute']
 ];
 
 const TOUCH_ROWS = [
   ['Left stick', 'Move'],
-  ['Drag right side', 'Look around'],
+  ['Drag right side', 'Look'],
+  ['Fire', 'Shoot'],
+  ['Aim', 'Steadier shots'],
+  ['Reload', 'Refill the magazine'],
+  ['Jump', 'Hop gaps and rocks'],
   ['Sprint', 'Toggle (loud)'],
   ['Crouch', 'Sneak (quiet)'],
-  ['Jump', 'Hop gaps and rocks'],
-  ['Grab', 'Hold to open crates and to board the boat'],
-  ['EMP', `Stuns nearby sentries (${CFG.EMP.CHARGES} charges)`]
+  ['Grab', 'Hold: open, stash, leave'],
+  ['EMP', `Stun (${CFG.EMP.CHARGES} charges)`]
 ];
 
 // Customise screen: plain-word headings per LOOKS key (an unknown key falls back to its own name).
@@ -87,8 +148,8 @@ const LOOK_GLYPHS = {
     curly: SVG(`${HEAD}<g ${FILL}><circle cx="7" cy="11.5" r="2.100"/><circle cx="8.600" cy="8.500" r="2.200"/><circle cx="12" cy="7.200" r="2.300"/><circle cx="15.400" cy="8.500" r="2.200"/><circle cx="17" cy="11.5" r="2.100"/></g>`),
     bob: SVG(`${HEAD}<path ${FILL} d="M5.500 18.500V12.500a6.500 6.500 0 0 1 13 0v6h-2.800v-6.300c-2.200 0-4.200-.8-5.300-2.200-.5 1.200-1.300 2-2.100 2.200v6.300z"/>`),
     long: SVG(`${HEAD}<path ${FILL} d="M5.500 22.500V12.500a6.500 6.500 0 0 1 13 0v10h-2.800V12.200c-2.200 0-4.200-.8-5.300-2.200-.5 1.200-1.300 2-2.100 2.200v10.300z"/>`),
-    ponytail: SVG(`${HEAD}<path ${FILL} d="M6.400 13a5.600 5.600 0 0 1 11.200 0c-1.400-1.900-3.200-2.700-5.600-2.700S7.800 11.100 6.400 13z"/><path d="M17 9.500c3 .4 4.200 3.500 3.200 8.500" stroke-width="2.800"/>`),
-    bun: SVG(`${HEAD}<path ${FILL} d="M6.400 13a5.600 5.600 0 0 1 11.200 0c-1.400-1.900-3.200-2.700-5.600-2.700S7.800 11.100 6.400 13z"/><circle ${FILL} cx="12" cy="5" r="2.700"/>`),
+    ponytail: SVG(`${HEAD}<path ${FILL} d="M6.4 13a5.600 5.600 0 0 1 11.200 0c-1.400-1.900-3.200-2.700-5.600-2.700S7.800 11.100 6.400 13z"/><path d="M17 9.500c3 .4 4.200 3.500 3.200 8.500" stroke-width="2.800"/>`),
+    bun: SVG(`${HEAD}<path ${FILL} d="M6.4 13a5.600 5.600 0 0 1 11.200 0c-1.400-1.900-3.200-2.700-5.600-2.700S7.800 11.100 6.400 13z"/><circle ${FILL} cx="12" cy="5" r="2.700"/>`),
     mohawk: SVG(`${HEAD}<path ${FILL} d="M10.300 9.800 10.900 2.500h2.200l.6 7.300z"/>`),
     bald: SVG(`${HEAD}<path d="M9.300 11.200a3.200 3.200 0 0 1 2.200-1.600" stroke-width="1.200"/>`)
   },
@@ -121,7 +182,11 @@ export function createUI(rootElement) {
   let mode = 'none';
   let shownAt = 0;
   let lastFire = 0;
-  const cb = { start: null, customize: null, resume: null, restart: null, again: null, change: null, done: null };
+  const cb = {
+    start: null, customize: null, settings: null, difficulty: null,
+    resume: null, restart: null, pauseSettings: null, quit: null,
+    again: null, change: null, done: null, setChange: null, setDone: null
+  };
   const down = new Set();  // activation keys physically held right now
   const held = new Set();  // keys that were already held when the current screen appeared
   const listeners = [];
@@ -147,14 +212,26 @@ export function createUI(rootElement) {
     '--tb-font': CSS.font, '--tb-mono': CSS.mono,
     '--tb-cyan': hex(PALETTE.sentryEye), '--tb-sea': hex(PALETTE.sea), '--tb-deep': hex(PALETTE.seaDeep),
     '--tb-horizon': hex(PALETTE.skyHorizon), '--tb-sun': hex(PALETTE.sun), '--tb-sky': hex(PALETTE.skyTop),
-    '--tb-foam': hex(PALETTE.foam), '--tb-boat': hex(PALETTE.boat)
+    '--tb-foam': hex(PALETTE.foam), '--tb-boat': hex(PALETTE.boat),
+    '--tb-loot1': hex(PALETTE.loot1), '--tb-loot2': hex(PALETTE.loot2), '--tb-loot3': hex(PALETTE.loot3)
   };
   for (const name in vars) wrap.style.setProperty(name, vars[name]);
+
+  // A radio group's arrow keys: move and select, wrapping; Home and End jump.
+  const radioKeys = (e, i, count) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return -1;
+    const last = count - 1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') return i === last ? 0 : i + 1;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') return i === 0 ? last : i - 1;
+    if (e.key === 'Home') return 0;
+    if (e.key === 'End') return last;
+    return -1;
+  };
 
   // ================= HUD =================
   const hud = el('div', 'tb-hud tb-hide');
 
-  // left column: alert + tide on top, health + stamina below
+  // left column: alert + tide + sentries on top, health + stamina below
   const alertBox = el('div', 'tb-chip tb-alert');
   alertBox.setAttribute('data-level', '0');
   const alertText = el('span', 'tb-alert-text', ALERT_TEXT[0]);
@@ -170,6 +247,13 @@ export function createUI(rootElement) {
   add(tideBar, tideFill);
   add(tide, add(el('span', 'tb-row'), el('span', 'tb-label', 'TIDE'), tideNum), tideBar);
 
+  const foes = el('div', 'tb-chip tb-foes tb-hide');
+  const foesAlive = el('span', 'tb-num tb-foes-alive', '0');
+  const foesKills = el('span', 'tb-num tb-foes-kills', '0');
+  add(foes,
+    add(el('span', 'tb-row'), el('span', 'tb-label', 'SENTRIES'), foesAlive),
+    add(el('span', 'tb-row'), el('span', 'tb-label', 'KILLS'), foesKills));
+
   const vitals = el('div', 'tb-chip tb-vitals');
   const hpRow = el('div', 'tb-meter tb-hp');
   const hpNum = el('span', 'tb-num', '');
@@ -180,14 +264,21 @@ export function createUI(rootElement) {
   add(stRow, add(el('span', 'tb-row'), el('span', 'tb-label', 'STAMINA')), add(el('span', 'tb-bar tb-bar-thin'), stFill));
   add(vitals, hpRow, stRow);
 
-  const left = add(el('div', 'tb-col tb-left'), add(el('div', 'tb-group'), alertBox, tide), add(el('div', 'tb-group'), vitals));
+  const left = add(el('div', 'tb-col tb-left'), add(el('div', 'tb-group'), alertBox, tide, foes), add(el('div', 'tb-group'), vitals));
 
-  // middle: clock
+  // middle: clock, difficulty badge, compass strip
   const clock = el('div', 'tb-clock', formatClock(CFG.RUN_SECONDS));
   clock.setAttribute('role', 'timer');
-  const mid = add(el('div', 'tb-mid'), clock);
+  const badge = el('div', 'tb-badge tb-hide', '');
+  const strip = el('div', 'tb-strip tb-hide');
+  strip.setAttribute('aria-hidden', 'true');
+  const track = el('span', 'tb-strip-track');
+  const stripBoat = el('span', 'tb-strip-boat');
+  add(strip, add(track, stripBoat));
+  const marks = [];  // pooled marker elements, reused between frames
+  const mid = add(el('div', 'tb-mid'), clock, badge, strip);
 
-  // right column: compass on top, loot + pack + EMP below
+  // right column: compass on top, ammo + loot + pack + EMP below
   const compass = el('div', 'tb-chip tb-compass');
   const dial = el('span', 'tb-dial');
   const needle = icon('arrow', 'tb-needle');
@@ -195,9 +286,23 @@ export function createUI(rootElement) {
   const distText = el('span', 'tb-num tb-dist', '');
   add(compass, dial, add(el('span', 'tb-compass-body'), el('span', 'tb-label', 'BOAT'), distText));
 
+  const ammo = el('div', 'tb-chip tb-ammo tb-hide');
+  const ammoRing = el('span', 'tb-ring tb-ammo-ring');
+  ammoRing.setAttribute('aria-hidden', 'true');
+  const ammoKey = key('R'); ammoKey.className = 'tb-key tb-ring-key tb-kbd-hint';
+  const ammoLabel = el('span', 'tb-label tb-ammo-label', 'AMMO');
+  const ammoMag = el('span', 'tb-ammo-mag', '0');
+  const ammoRes = el('span', 'tb-ammo-reserve', '0');
+  add(ammo,
+    add(el('span', 'tb-ring-wrap tb-ammo-ringwrap'), ammoRing, ammoKey),
+    add(el('span', 'tb-ammo-body'), ammoLabel, add(el('span', 'tb-ammo-nums'), ammoMag, el('span', 'tb-ammo-sep', '/'), ammoRes)));
+
   const loot = el('div', 'tb-chip tb-loot');
   const valueText = el('span', 'tb-value', '0');
   const countText = el('span', 'tb-count', '0 crates');
+  const stashRow = el('div', 'tb-row tb-stash tb-hide');
+  const stashText = el('span', 'tb-stash-value', '0');
+  add(stashRow, add(el('span', 'tb-loot-tag'), el('span', 'tb-label', 'STASHED'), el('span', 'tb-safe', 'safe on boat')), stashText);
   const packNum = el('span', 'tb-num', '0%');
   const packFill = el('span', 'tb-fill');
   const pack = add(el('div', 'tb-meter tb-pack'),
@@ -208,12 +313,23 @@ export function createUI(rootElement) {
   for (let i = 0; i < CFG.EMP.CHARGES; i++) { const p = el('span', 'tb-pip'); pips.push(p); pipBox.appendChild(p); }
   const empKey = key('Q'); empKey.className = 'tb-key tb-kbd-hint';
   add(emp, el('span', 'tb-label', 'EMP'), pipBox, empKey);
-  add(loot, add(el('div', 'tb-row tb-loot-top'), el('span', 'tb-label', 'LOOT'), countText), valueText, pack, emp);
+  add(loot,
+    add(el('div', 'tb-row tb-loot-top'), add(el('span', 'tb-loot-tag'), el('span', 'tb-label', 'CARRIED'), el('span', 'tb-risk', 'at risk')), countText),
+    valueText, stashRow, pack, emp);
 
-  const right = add(el('div', 'tb-col tb-right'), add(el('div', 'tb-group'), compass), add(el('div', 'tb-group'), loot));
+  const right = add(el('div', 'tb-col tb-right'), add(el('div', 'tb-group'), compass), add(el('div', 'tb-group'), ammo, loot));
 
+  // crosshair: four ticks whose gap follows the weapon's spread, plus the hit marker
   const cross = el('div', 'tb-cross');
   cross.setAttribute('aria-hidden', 'true');
+  const hitmark = el('span', 'tb-hitmark');
+  add(cross, el('span', 'tb-tick tb-tick-t'), el('span', 'tb-tick tb-tick-b'), el('span', 'tb-tick tb-tick-l'), el('span', 'tb-tick tb-tick-r'),
+    el('span', 'tb-cross-dot'), hitmark);
+  let hitTimer = 0;
+
+  const cue = el('div', 'tb-cue tb-hide');
+  cue.setAttribute('role', 'status');
+  cue.setAttribute('aria-live', 'polite');
 
   const warn = el('div', 'tb-warning tb-hide');
   warn.setAttribute('role', 'status');
@@ -232,7 +348,7 @@ export function createUI(rootElement) {
   hints.setAttribute('aria-hidden', 'true');
   add(hints, key('Esc'), el('span', null, 'pause'), key('M'), el('span', null, 'mute'));
 
-  add(hud, left, mid, right, cross, warn, prompt, hints);
+  add(hud, left, mid, right, cross, cue, warn, prompt, hints);
 
   // ================= flashes, toasts, mute badge =================
   const flashes = Object.create(null);
@@ -255,21 +371,52 @@ export function createUI(rootElement) {
   const title = el('div', 'tb-screen tb-title tb-hide');
   const logo = el('h1', 'tb-logo', 'TIDEBREAK');
   const tagline = el('p', 'tb-tagline', 'AN ISLAND EXTRACTION RUN');
-  const pitch = el('p', 'tb-pitch', 'Raid a sinking island, slip past the sentries, and be on the boat when the sea wins.');
+  const pitch = el('p', 'tb-pitch', 'Raid a sinking island, outwit or outgun the sentries, and be on the boat when the sea wins.');
+
+  // difficulty picker, built from DIFFICULTIES
   const bestLine = el('p', 'tb-best tb-hide');
+  const bestLabel = el('span', 'tb-label', 'BEST');
   const bestNum = el('strong', 'tb-best-num', '');
-  add(bestLine, el('span', 'tb-label', 'BEST'), bestNum);
+  add(bestLine, bestLabel, bestNum);
+  const picker = el('section', 'tb-diff');
+  picker.setAttribute('aria-label', 'Difficulty');
+  const pickList = el('div', 'tb-diff-list');
+  pickList.setAttribute('role', 'radiogroup');
+  pickList.setAttribute('aria-label', 'Difficulty');
+  const diffOpts = [];
+  let curDiff = difficultyById().id;
+  let choosing = false;  // true while onDifficulty runs, so a re-shown title keeps focus on the picker
+  DIFFICULTIES.forEach((d, i) => {
+    const b = button(null, 'tb-dopt');
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', 'false');
+    b.setAttribute('tabindex', '-1');
+    b.setAttribute('data-id', d.id);
+    add(b, el('span', 'tb-dname', d.label), el('span', 'tb-dblurb', d.blurb), el('span', 'tb-dfacts', difficultyFacts(d).join(' \u00b7 ')));
+    listen(b, 'click', () => { if (mode === 'title') chooseDifficulty(d.id); });
+    listen(b, 'keydown', (e) => {
+      if (mode !== 'title') return;
+      const to = radioKeys(e, i, DIFFICULTIES.length);
+      if (to < 0) return;
+      if (e.preventDefault) e.preventDefault();
+      chooseDifficulty(DIFFICULTIES[to].id);
+      focus(diffOpts[to]);
+    });
+    diffOpts.push(b);
+    pickList.appendChild(b);
+  });
+  add(picker, add(el('div', 'tb-diff-head'), el('h2', 'tb-label', 'DIFFICULTY'), bestLine), pickList);
 
   const how = el('section', 'tb-how');
   how.setAttribute('aria-label', 'How to play');
   const goal = el('p', 'tb-goal');
-  add(goal, el('span', 'tb-label tb-goal-tag', 'GOAL'),
-    el('span', null, `Grab loot and get back to the boat before the tide and the ${formatClock(CFG.RUN_SECONDS)} clock run out.`));
+  const goalText = el('span', 'tb-goal-text', '');
+  add(goal, el('span', 'tb-label tb-goal-tag', 'GOAL'), goalText);
   const rules = el('ul', 'tb-rules');
   const rule = (ic, strong, rest) => add(el('li', 'tb-rule'), icon(ic, 'tb-icon tb-rule-icon'), add(el('span', 'tb-rule-text'), el('strong', null, strong), el('span', null, rest)));
   add(rules,
-    rule('extract', 'Loot only counts if you extract.', ' Carry it back to the boat or lose it all.'),
-    rule('cone', 'Sentries see in cones and hear sprinting.', ' Crouch to sneak past.'),
+    rule('extract', 'Loot only counts if you extract.', ' Stash it at the boat over several trips, then leave.'),
+    rule('cone', 'Sentries see in cones and hear sprinting.', ' Crouch to sneak. Gunfire draws them to you.'),
     rule('tide', 'The tide rises and floods the lowlands first.', ' Loot low ground early.'));
 
   const controls = el('div', 'tb-controls');
@@ -290,8 +437,9 @@ export function createUI(rootElement) {
   const startHint = el('span', 'tb-btn-hint tb-kbd-hint');
   add(startHint, el('span', null, 'or press'), key('Enter'));
   const customBtn = button('Customise', 'tb-btn tb-btn-secondary tb-hide');
-  const startBar = add(el('div', 'tb-startbar'), startBtn, customBtn, startHint);
-  add(title, add(el('div', 'tb-title-inner'), add(el('header', 'tb-masthead'), logo, tagline, pitch, bestLine), how, startBar));
+  const settingsBtn = button('Settings', 'tb-btn tb-btn-secondary tb-btn-settings tb-hide');
+  const startBar = add(el('div', 'tb-startbar'), startBtn, customBtn, settingsBtn, startHint);
+  add(title, add(el('div', 'tb-title-inner'), add(el('header', 'tb-masthead'), logo, tagline, pitch), picker, how, startBar));
 
   // ================= pause =================
   const pause = el('div', 'tb-screen tb-pause tb-hide');
@@ -299,10 +447,12 @@ export function createUI(rootElement) {
   pause.setAttribute('aria-label', 'Paused');
   const resumeBtn = button('Resume', 'tb-btn tb-btn-primary');
   const restartBtn = button('Restart', 'tb-btn');
+  const pauseSettingsBtn = button('Settings', 'tb-btn tb-hide');
+  const quitBtn = button('Quit to title', 'tb-btn tb-hide');
   add(pause, add(el('div', 'tb-panel'),
     el('h2', 'tb-panel-head', 'PAUSED'),
     el('p', 'tb-panel-sub', 'The tide is holding. Loot only counts if you extract.'),
-    add(el('div', 'tb-btn-row'), resumeBtn, restartBtn)));
+    add(el('div', 'tb-btn-row tb-pause-btns'), resumeBtn, restartBtn, pauseSettingsBtn, quitBtn)));
 
   // ================= result =================
   const result = el('div', 'tb-screen tb-result tb-hide');
@@ -310,8 +460,21 @@ export function createUI(rootElement) {
   result.setAttribute('aria-label', 'Run result');
   const resHead = el('h2', 'tb-result-head', '');
   const resSub = el('p', 'tb-result-sub', '');
+  const resDiff = el('p', 'tb-result-diff tb-hide', '');
   const resBanked = el('div', 'tb-banked', '0');
   const resNote = el('p', 'tb-result-note', '');
+  const brkLoot = el('dd', 'tb-break-val', '');
+  const brkKills = el('dd', 'tb-break-val', '');
+  const brkMult = el('dd', 'tb-break-val', '');
+  const brkScore = el('dd', 'tb-break-val', '');
+  const brkKillsLabel = el('dt', 'tb-label', 'KILLS');
+  const brkMultLabel = el('dt', 'tb-label', 'MULTIPLIER');
+  const breakdown = el('dl', 'tb-break tb-hide');
+  add(breakdown,
+    add(el('div', 'tb-break-row'), el('dt', 'tb-label', 'LOOT BANKED'), brkLoot),
+    add(el('div', 'tb-break-row'), brkKillsLabel, brkKills),
+    add(el('div', 'tb-break-row'), brkMultLabel, brkMult),
+    add(el('div', 'tb-break-row tb-break-total'), el('dt', 'tb-label', 'FINAL SCORE'), brkScore));
   const resCrates = el('dd', 'tb-stat-val', '');
   const resTime = el('dd', 'tb-stat-val', '');
   const resBest = el('dd', 'tb-stat-val', '');
@@ -325,9 +488,9 @@ export function createUI(rootElement) {
   const againHint = el('span', 'tb-btn-hint tb-kbd-hint');
   add(againHint, el('span', null, 'or press'), key('Enter'));
   add(result, add(el('div', 'tb-panel tb-result-panel'),
-    resHead, resSub,
-    add(el('div', 'tb-banked-box'), el('span', 'tb-label', 'BANKED'), resBanked, newBest),
-    resNote, stats,
+    resHead, resSub, resDiff,
+    add(el('div', 'tb-banked-box'), el('span', 'tb-label', 'SCORE'), resBanked, newBest),
+    breakdown, resNote, stats,
     add(el('div', 'tb-btn-row'), againBtn, againHint)));
 
   // ================= customise =================
@@ -370,13 +533,8 @@ export function createUI(rootElement) {
       }
       listen(b, 'click', () => { if (mode === 'customize') choose(lookKey, entry.id); });
       listen(b, 'keydown', (e) => {
-        if (mode !== 'customize' || e.altKey || e.ctrlKey || e.metaKey) return;
-        const last = list.length - 1;
-        let to = -1;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') to = i === last ? 0 : i + 1;
-        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') to = i === 0 ? last : i - 1;
-        else if (e.key === 'Home') to = 0;
-        else if (e.key === 'End') to = last;
+        if (mode !== 'customize') return;
+        const to = radioKeys(e, i, list.length);
         if (to < 0) return;
         if (e.preventDefault) e.preventDefault();
         choose(lookKey, list[to].id);
@@ -398,7 +556,117 @@ export function createUI(rootElement) {
   cCaption.setAttribute('aria-hidden', 'true');
   add(custom, cPanel, cCaption);
 
-  add(wrap, hud, flashLayer, toasts, mutedBadge, title, custom, pause, result);
+  // ================= settings =================
+  // One control per key of SETTINGS: a slider for min/max, a switch for booleans, a segmented
+  // control for options. It replaces whichever screen was showing (title or pause).
+  const settingsScreen = el('div', 'tb-screen tb-settings tb-hide');
+  const sPanel = el('section', 'tb-settings-panel');
+  sPanel.setAttribute('role', 'dialog');
+  sPanel.setAttribute('aria-label', 'Settings');
+  const sBody = el('div', 'tb-settings-body');
+  const setControls = [];  // { key, focusEl, render() }
+  let settings = normaliseSettings(null);
+  for (const [sKey, spec] of Object.entries(SETTINGS)) {
+    const kind = spec.options ? 'options' : typeof spec.default === 'boolean' ? 'switch' : 'slider';
+    const row = el('div', `tb-set tb-set-${kind}`);
+    row.setAttribute('data-key', sKey);
+    row.setAttribute('data-kind', kind);
+    const id = `tb-set-${sKey}`;
+    if (kind === 'slider') {
+      const label = el('label', 'tb-set-label', spec.label);
+      label.setAttribute('for', id);
+      const out = el('output', 'tb-set-val', '');
+      out.setAttribute('for', id);
+      const input = el('input', 'tb-range');
+      input.setAttribute('type', 'range');
+      input.setAttribute('id', id);
+      input.setAttribute('min', String(spec.min));
+      input.setAttribute('max', String(spec.max));
+      input.setAttribute('step', String(spec.step || 'any'));
+      const onSlide = () => {
+        if (mode !== 'settings') return;
+        const raw = Number(input.value);
+        if (!Number.isFinite(raw)) return;
+        const stepped = spec.step ? spec.min + Math.round((raw - spec.min) / spec.step) * spec.step : raw;
+        changeSetting(sKey, Number(stepped.toFixed(6)));
+      };
+      listen(input, 'input', onSlide);   // live while dragging
+      listen(input, 'change', onSlide);
+      add(row, add(el('div', 'tb-set-head'), label, out), input);
+      setControls.push({
+        key: sKey, focusEl: input,
+        render() {
+          const v = settings[sKey];
+          if (Number(input.value) !== v || input.value === '' || input.value == null) input.value = String(v);
+          const shown = formatSetting(sKey, v);
+          setText(`s:${sKey}`, out, shown);
+          setAttr(`sa:${sKey}`, input, 'aria-valuetext', shown);
+        }
+      });
+    } else if (kind === 'switch') {
+      const b = button(null, 'tb-switch');
+      b.setAttribute('role', 'switch');
+      b.setAttribute('aria-checked', 'false');
+      b.setAttribute('id', id);
+      const state = el('span', 'tb-switch-state', 'Off');
+      const trackEl = add(el('span', 'tb-switch-track'), el('span', 'tb-switch-thumb'));
+      trackEl.setAttribute('aria-hidden', 'true');
+      add(b, el('span', 'tb-set-label', spec.label), add(el('span', 'tb-switch-side'), state, trackEl));
+      listen(b, 'click', () => { if (mode === 'settings') changeSetting(sKey, !settings[sKey]); });
+      row.appendChild(b);
+      setControls.push({
+        key: sKey, focusEl: b,
+        render() {
+          const on = settings[sKey] === true;
+          setAttr(`s:${sKey}`, b, 'aria-checked', on ? 'true' : 'false');
+          setText(`st:${sKey}`, state, on ? 'On' : 'Off');
+        }
+      });
+    } else {
+      const seg = el('div', 'tb-seg');
+      seg.setAttribute('role', 'radiogroup');
+      seg.setAttribute('aria-label', spec.label);
+      const buttons = spec.options.map((o, i) => {
+        const b = button(o.label, 'tb-seg-opt');
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', 'false');
+        b.setAttribute('tabindex', '-1');
+        b.setAttribute('data-id', o.id);
+        listen(b, 'click', () => { if (mode === 'settings') changeSetting(sKey, o.id); });
+        listen(b, 'keydown', (e) => {
+          if (mode !== 'settings') return;
+          const to = radioKeys(e, i, spec.options.length);
+          if (to < 0) return;
+          if (e.preventDefault) e.preventDefault();
+          changeSetting(sKey, spec.options[to].id);
+          focus(buttons[to]);
+        });
+        seg.appendChild(b);
+        return b;
+      });
+      add(row, add(el('div', 'tb-set-head'), el('span', 'tb-set-label', spec.label)), seg);
+      setControls.push({
+        key: sKey, focusEl: buttons[0],
+        render() {
+          spec.options.forEach((o, i) => {
+            const on = o.id === settings[sKey];
+            setAttr(`s:${sKey}:${i}`, buttons[i], 'aria-checked', on ? 'true' : 'false');
+            setAttr(`sx:${sKey}:${i}`, buttons[i], 'tabindex', on ? '0' : '-1');
+          });
+        }
+      });
+    }
+    sBody.appendChild(row);
+  }
+  const resetBtn = button('Reset to defaults', 'tb-btn');
+  const setDoneBtn = button('Done', 'tb-btn tb-btn-primary');
+  add(sPanel,
+    add(el('header', 'tb-settings-top'), el('h2', 'tb-settings-head', 'SETTINGS'), el('p', 'tb-settings-sub', 'Changes apply straight away.')),
+    sBody,
+    add(el('div', 'tb-settings-foot'), resetBtn, setDoneBtn));
+  settingsScreen.appendChild(sPanel);
+
+  add(wrap, hud, flashLayer, toasts, mutedBadge, title, custom, settingsScreen, pause, result);
   rootElement.appendChild(wrap);
 
   // ================= behaviour =================
@@ -419,13 +687,35 @@ export function createUI(rootElement) {
     for (const k of down) held.add(k);
     setClass('m:title', title, 'tb-hide', next !== 'title');
     setClass('m:custom', custom, 'tb-hide', next !== 'customize');
+    setClass('m:settings', settingsScreen, 'tb-hide', next !== 'settings');
     setClass('m:hud', hud, 'tb-hide', next !== 'hud' && next !== 'pause');
     setClass('m:dim', hud, 'tb-dimmed', next === 'pause');
     setClass('m:pause', pause, 'tb-hide', next !== 'pause');
     setClass('m:result', result, 'tb-hide', next !== 'result');
   }
   const setTouch = (on) => setClass('touch', wrap, 'tb-touch', !!on);
-  const focus = (node) => { try { node.focus({ preventScroll: true }); } catch { /* focus is a nicety */ } };
+  function focus(node) { try { node.focus({ preventScroll: true }); } catch { /* focus is a nicety */ } }
+
+  // ---- difficulty behaviour ----
+  function renderDifficulty() {
+    const d = difficultyById(curDiff);
+    DIFFICULTIES.forEach((entry, i) => {
+      const on = entry.id === d.id;
+      setAttr(`d:${i}`, diffOpts[i], 'aria-checked', on ? 'true' : 'false');
+      setAttr(`dt:${i}`, diffOpts[i], 'tabindex', on ? '0' : '-1');
+    });
+    setText('t:goal', goalText, `Stash loot on the boat and leave before the tide and the ${formatClock(d.runSeconds)} clock run out.`);
+    setText('t:bestOn', bestLabel, `Best on ${d.label}`);
+  }
+  function chooseDifficulty(id) {
+    if (dead || id === curDiff || !DIFFICULTIES.some((d) => d.id === id)) return;
+    curDiff = id;
+    renderDifficulty();
+    setClass('t:best', bestLine, 'tb-hide', true); // the old best belongs to another difficulty
+    if (typeof cb.difficulty !== 'function') return;
+    choosing = true;
+    try { cb.difficulty(id); } finally { choosing = false; }
+  }
 
   // ---- customise behaviour ----
   function renderLook() {
@@ -463,6 +753,24 @@ export function createUI(rootElement) {
   }
   const finish = () => fire(() => { if (typeof cb.done === 'function') cb.done({ ...look }); });
 
+  // ---- settings behaviour ----
+  function renderSettings() { for (const c of setControls) c.render(); }
+  function changeSetting(sKey, value) {
+    if (dead) return;
+    const next = normaliseSettings({ ...settings, [sKey]: value });
+    const same = next[sKey] === settings[sKey];
+    settings = next;
+    renderSettings(); // also snaps a slider back when its value was clamped
+    if (!same && typeof cb.setChange === 'function') cb.setChange({ ...settings });
+  }
+  function resetSettings() {
+    if (dead) return;
+    settings = normaliseSettings(null);
+    renderSettings();
+    if (typeof cb.setChange === 'function') cb.setChange({ ...settings });
+  }
+  const finishSettings = () => fire(() => { if (typeof cb.setDone === 'function') cb.setDone({ ...settings }); });
+
   // A key held since the previous screen makes the browser click the newly focused button over
   // and over (Enter auto-repeat). Those clicks carry detail 0; a pointer click never does.
   const carried = (e) => held.size > 0 && !!e && e.detail === 0;
@@ -470,11 +778,16 @@ export function createUI(rootElement) {
 
   listen(startBtn, 'click', (e) => { if (mode === 'title' && !carried(e)) fire(cb.start); });
   listen(customBtn, 'click', (e) => { if (mode === 'title' && !carried(e)) fire(cb.customize); });
+  listen(settingsBtn, 'click', (e) => { if (mode === 'title' && !carried(e)) fire(cb.settings); });
   listen(resumeBtn, 'click', (e) => { if (mode === 'pause' && !carried(e)) fire(cb.resume); });
   listen(restartBtn, 'click', (e) => { if (mode === 'pause' && !carried(e)) fire(cb.restart); });
+  listen(pauseSettingsBtn, 'click', (e) => { if (mode === 'pause' && !carried(e)) fire(cb.pauseSettings); });
+  listen(quitBtn, 'click', (e) => { if (mode === 'pause' && !carried(e)) fire(cb.quit); });
   listen(againBtn, 'click', (e) => { if (mode === 'result' && !carried(e) && resultReady()) fire(cb.again); });
   listen(randomBtn, 'click', (e) => { if (mode === 'customize' && !carried(e)) randomise(); });
   listen(doneBtn, 'click', (e) => { if (mode === 'customize' && !carried(e)) finish(); });
+  listen(resetBtn, 'click', (e) => { if (mode === 'settings' && !carried(e)) resetSettings(); });
+  listen(setDoneBtn, 'click', (e) => { if (mode === 'settings' && !carried(e)) finishSettings(); });
   listen(win, 'keyup', (e) => { const id = keyId(e); if (id) { down.delete(id); held.delete(id); } });
   listen(win, 'blur', () => { down.clear(); held.clear(); });
   listen(win, 'keydown', (e) => {
@@ -487,10 +800,12 @@ export function createUI(rootElement) {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (id === 'esc') {
       if (mode === 'customize') { if (e.preventDefault) e.preventDefault(); finish(); }
+      else if (mode === 'settings') { if (e.preventDefault) e.preventDefault(); finishSettings(); }
       return;
     }
     if (mode === 'title') {
-      if (e.target && e.target === customBtn) return; // the button's own click opens the customise screen
+      // these buttons' own clicks open their screens; everywhere else Enter and Space start the run
+      if (e.target && (e.target === customBtn || e.target === settingsBtn)) return;
       if (e.preventDefault) e.preventDefault();
       fire(cb.start);
     } else if (mode === 'result') {
@@ -499,18 +814,24 @@ export function createUI(rootElement) {
     }
   });
 
-  function showTitle({ best = 0, onStart, onCustomize } = {}) {
+  function showTitle({ best = 0, difficulty, onStart, onCustomize, onSettings, onDifficulty } = {}) {
     if (dead) return;
     cb.start = onStart;
     cb.customize = typeof onCustomize === 'function' ? onCustomize : null;
+    cb.settings = typeof onSettings === 'function' ? onSettings : null;
+    cb.difficulty = typeof onDifficulty === 'function' ? onDifficulty : null;
     setClass('t:custom', customBtn, 'tb-hide', !cb.customize);
+    setClass('t:settings', settingsBtn, 'tb-hide', !cb.settings);
     const coarse = !!(win && typeof win.matchMedia === 'function' && win.matchMedia('(pointer: coarse)').matches);
     setTouch(coarse || cache.touch === true);
+    curDiff = difficultyById(typeof difficulty === 'string' ? difficulty : difficulty && difficulty.id).id;
+    renderDifficulty();
     const hasBest = best > 0;
     setClass('t:best', bestLine, 'tb-hide', !hasBest);
     if (hasBest) setText('t:bestNum', bestNum, formatValue(best));
     setMode('title');
-    focus(startBtn);
+    // re-shown from inside onDifficulty: the player is in the picker, so focus stays there
+    focus(choosing ? diffOpts[DIFFICULTIES.findIndex((d) => d.id === curDiff)] || startBtn : startBtn);
   }
 
   function showCustomize({ look: initial, onChange, onDone } = {}) {
@@ -525,34 +846,94 @@ export function createUI(rootElement) {
     focus(first || doneBtn);
   }
 
+  function showSettings({ settings: initial, onChange, onDone } = {}) {
+    if (dead) return;
+    cb.setChange = onChange;
+    cb.setDone = onDone;
+    settings = normaliseSettings(initial);
+    renderSettings();
+    setMode('settings');
+    sBody.scrollTop = 0;
+    focus((setControls[0] && setControls[0].focusEl) || setDoneBtn);
+  }
+
   function showHUD() {
     if (dead) return;
     setMode('hud');
   }
 
-  function showPause({ onResume, onRestart } = {}) {
+  function showPause({ onResume, onRestart, onSettings, onQuit } = {}) {
     if (dead) return;
-    cb.resume = onResume;
-    cb.restart = onRestart;
+    cb.resume = typeof onResume === 'function' ? onResume : null;
+    cb.restart = typeof onRestart === 'function' ? onRestart : null;
+    cb.pauseSettings = typeof onSettings === 'function' ? onSettings : null;
+    cb.quit = typeof onQuit === 'function' ? onQuit : null;
+    setClass('p:resume', resumeBtn, 'tb-hide', !cb.resume);
+    setClass('p:restart', restartBtn, 'tb-hide', !cb.restart);
+    setClass('p:settings', pauseSettingsBtn, 'tb-hide', !cb.pauseSettings);
+    setClass('p:quit', quitBtn, 'tb-hide', !cb.quit);
     setMode('pause');
-    focus(resumeBtn);
+    focus(cb.resume ? resumeBtn : cb.restart ? restartBtn : cb.pauseSettings ? pauseSettingsBtn : quitBtn);
   }
 
-  function showResult({ outcome, value = 0, count = 0, totalCount = 0, seconds = 0, best = 0, isBest = false, onRestart } = {}) {
+  // Version 3 callers pass `stashed` (loot on the boat), with `value` the loot still carried.
+  // Version 2 callers pass only `value`, which then is the whole haul.
+  function showResult({
+    outcome, value = 0, count = 0, totalCount = 0, seconds = 0, best = 0, isBest = false, onRestart,
+    kills, stashed, banked, difficultyLabel, scoreMult, score
+  } = {}) {
     if (dead) return;
     cb.again = onRestart;
-    const kind = Object.prototype.hasOwnProperty.call(OUTCOMES, outcome) ? outcome : 'left';
+    const kind = own(OUTCOMES, outcome) ? outcome : 'left';
     const o = OUTCOMES[kind];
     const won = kind === 'extracted';
-    const banked = won ? Math.max(0, Math.round(value)) : 0;
+    const detailed = kills != null || stashed != null || scoreMult != null || score != null;
+    const carriedVal = whole(value);
+    const stashedVal = stashed == null ? null : whole(typeof stashed === 'object' ? stashed.value : stashed);
+    const mult = Number.isFinite(scoreMult) && scoreMult > 0 ? scoreMult : 1;
+    const k = whole(kills);
+    let lootBanked;
+    if (Number.isFinite(banked)) lootBanked = whole(banked);
+    else if (stashedVal == null) lootBanked = won ? carriedVal : 0;
+    else if (won) lootBanked = stashedVal;
+    else if (Number.isFinite(score)) lootBanked = clamp(Math.round(score / mult) - k * KILL_SCORE, 0, stashedVal);
+    else lootBanked = 0;
+    const finalScore = Number.isFinite(score) ? whole(score) : whole((lootBanked + k * KILL_SCORE) * mult);
+
     setAttr('r:kind', result, 'data-outcome', kind);
     setText('r:head', resHead, o.head);
     setText('r:sub', resSub, o.sub);
-    setText('r:banked', resBanked, formatValue(banked));
+    setClass('r:diffHide', resDiff, 'tb-hide', !difficultyLabel);
+    if (difficultyLabel) setText('r:diff', resDiff, `${difficultyLabel} \u00b7 score ${formatMult(mult)}`);
+    setText('r:banked', resBanked, formatValue(finalScore));
+
+    setClass('r:brkHide', breakdown, 'tb-hide', !detailed);
+    if (detailed) {
+      setText('r:brkLoot', brkLoot, formatValue(lootBanked));
+      setText('r:brkKillsLabel', brkKillsLabel, `KILLS \u00b7 ${k} \u00d7 ${KILL_SCORE}`);
+      setText('r:brkKills', brkKills, `+${formatValue(k * KILL_SCORE)}`);
+      setText('r:brkMultLabel', brkMultLabel, difficultyLabel ? `${difficultyLabel} MULTIPLIER` : 'MULTIPLIER');
+      setText('r:brkMult', brkMult, formatMult(mult));
+      setText('r:brkScore', brkScore, formatValue(finalScore));
+    }
+
     let note;
-    if (won) note = banked > 0 ? `${count} of ${totalCount} crates made it onto the boat.` : 'You got out, but with empty hands.';
-    else if (value > 0) note = `Loot lost: ${formatValue(value)} went down with you. It only counts if you extract.`;
-    else note = 'Nothing banked. You were carrying no loot.';
+    if (stashedVal == null) {
+      if (won) note = lootBanked > 0 ? `${count} of ${totalCount} crates made it onto the boat.` : 'You got out, but with empty hands.';
+      else if (carriedVal > 0) note = `Loot lost: ${formatValue(carriedVal)} went down with you. It only counts if you extract.`;
+      else note = 'Nothing banked. You were carrying no loot.';
+    } else {
+      const parts = [];
+      if (won) parts.push(lootBanked > 0 ? `${count} of ${totalCount} crates left the island with you.` : 'You got out, but with an empty boat.');
+      if (carriedVal > 0) parts.push(`Loot lost: the ${formatValue(carriedVal)} you were still carrying was never stashed, so it does not count.`);
+      if (!won) {
+        if (stashedVal > 0 && lootBanked >= stashedVal) parts.push(`The ${formatValue(stashedVal)} stashed on the boat still counts.`);
+        else if (stashedVal > 0 && lootBanked > 0) parts.push(`You missed the boat, so only ${formatValue(lootBanked)} of the ${formatValue(stashedVal)} stashed on it counts.`);
+        else if (stashedVal > 0) parts.push(`You missed the boat, so the ${formatValue(stashedVal)} stashed on it does not count.`);
+        else if (carriedVal === 0) parts.push('Nothing stashed and nothing carried.');
+      }
+      note = parts.join(' ');
+    }
     setText('r:note', resNote, note);
     setText('r:crates', resCrates, `${count} / ${totalCount}`);
     setText('r:time', resTime, formatClock(Math.round(seconds)));
@@ -561,6 +942,12 @@ export function createUI(rootElement) {
     setMode('result');
     focus(againBtn);
   }
+
+  const stripX = (bearing) => {
+    let b = (Number(bearing) || 0) % (Math.PI * 2);
+    if (b > Math.PI) b -= Math.PI * 2; else if (b < -Math.PI) b += Math.PI * 2;
+    return b;
+  };
 
   function update(v) {
     if (dead || !v) return;
@@ -585,6 +972,10 @@ export function createUI(rootElement) {
     setText('value', valueText, formatValue(v.value));
     setText('count', countText, `${v.count} ${v.count === 1 ? 'crate' : 'crates'}`);
 
+    const hasStash = v.stashed != null;
+    setClass('stashHide', stashRow, 'tb-hide', !hasStash);
+    if (hasStash) setText('stash', stashText, formatValue(typeof v.stashed === 'object' ? v.stashed.value : v.stashed));
+
     const packPct = Math.round(clamp(v.weight, 0, 1) * 100);
     setProp('pack', packFill, '--v', (packPct / 100).toFixed(2));
     setText('packNum', packNum, `${packPct}%`);
@@ -600,6 +991,17 @@ export function createUI(rootElement) {
     setText('alertText', alertText, ALERT_TEXT[level]);
     setProp('alertFill', alertFill, '--v', (Math.round(a * 20) / 20).toFixed(2));
 
+    const hasFoes = v.sentries != null || v.kills != null;
+    setClass('foesHide', foes, 'tb-hide', !hasFoes);
+    if (hasFoes) {
+      setText('foesAlive', foesAlive, String(whole(v.sentries)));
+      setText('foesKills', foesKills, String(whole(v.kills)));
+    }
+
+    const diffLabel = v.difficultyLabel ? String(v.difficultyLabel) : '';
+    setClass('badgeHide', badge, 'tb-hide', !diffLabel);
+    if (diffLabel) setText('badge', badge, diffLabel);
+
     let deg = Math.round((v.bearing * 180 / Math.PI) / 3) * 3 % 360;
     if (deg > 180) deg -= 360; else if (deg <= -180) deg += 360;
     setProp('rot', needle, '--rot', `${deg}deg`);
@@ -607,8 +1009,69 @@ export function createUI(rootElement) {
     setText('dist', distText, here ? 'HERE' : `${Math.round(v.distance)} m`);
     setClass('here', compass, 'tb-here', here);
 
+    // compass strip: the boat plus one pooled element per marker
+    const list = Array.isArray(v.markers) ? v.markers : null;
+    const shown = list ? list.length : 0;
+    setClass('stripHide', strip, 'tb-hide', shown === 0);
+    if (shown > 0) {
+      const bb = stripX(v.bearing);
+      setProp('boatX', stripBoat, '--x', (Math.round((50 + clamp(bb / STRIP_HALF, -1, 1) * 50) * 2) / 2).toString());
+      setClass('boatEdge', stripBoat, 'tb-edge', Math.abs(bb) > STRIP_HALF);
+      for (let i = 0; i < shown; i++) {
+        let node = marks[i];
+        if (!node) {
+          node = el('span', 'tb-mark');
+          marks[i] = node;
+          track.appendChild(node);
+          cache['mkHide' + i] = false;
+        }
+        const m = list[i] || {};
+        const b = stripX(m.bearing);
+        const tier = m.tier >= 1 && m.tier <= 3 ? Math.round(m.tier) : 1;
+        const kind = m.kind === 'crate' ? 'crate' + tier : m.kind === 'ammo' || m.kind === 'med' ? m.kind : 'other';
+        setClass('mkHide' + i, node, 'tb-hide', false);
+        setAttr('mkKind' + i, node, 'data-kind', kind);
+        setProp('mkX' + i, node, '--x', (Math.round((50 + clamp(b / STRIP_HALF, -1, 1) * 50) * 2) / 2).toString());
+        setProp('mkO' + i, node, '--o', clamp(1 - (Number(m.distance) || 0) / MARK_FADE, 0.3, 1).toFixed(1));
+        setClass('mkEdge' + i, node, 'tb-edge', Math.abs(b) > STRIP_HALF);
+      }
+    }
+    for (let i = shown; i < marks.length; i++) setClass('mkHide' + i, marks[i], 'tb-hide', true);
+
     const touch = !!v.touch;
     setTouch(touch);
+
+    // ammo, reload ring and the empty-magazine cue
+    const hasGun = v.mag != null;
+    setClass('ammoHide', ammo, 'tb-hide', !hasGun);
+    let cueKind = 'none';
+    if (hasGun) {
+      const mag = whole(v.mag);
+      const endless = v.reserve === Infinity;
+      const reserve = endless ? Infinity : whole(v.reserve);
+      const reload = clamp(Number(v.reloading) || 0, 0, 1);
+      setText('mag', ammoMag, String(mag));
+      setText('reserve', ammoRes, endless ? '\u221e' : String(reserve));
+      setClass('reloading', ammo, 'tb-reloading', reload > 0);
+      setProp('reloadP', ammoRing, '--p', (Math.round(reload * 50) / 50).toFixed(2));
+      setText('ammoLabel', ammoLabel, reload > 0 ? 'RELOADING' : 'AMMO');
+      setClass('ammoLow', ammo, 'tb-low', mag > 0 && mag <= LOW_MAG && reload === 0);
+      setClass('ammoEmpty', ammo, 'tb-empty', mag === 0 && reload === 0);
+      if (mag === 0 && reload === 0) cueKind = reserve > 0 ? 'reload' : 'empty';
+    }
+    setClass('cueHide', cue, 'tb-hide', cueKind === 'none');
+    if (cueKind !== 'none') {
+      setAttr('cueKind', cue, 'data-kind', cueKind);
+      setText('cueText', cue, cueKind === 'empty' ? 'No ammo' : touch ? 'Tap RELOAD' : 'Press R to reload');
+    }
+
+    // crosshair
+    const aiming = !!v.aiming;
+    const fov = Number.isFinite(v.fov) ? clamp(v.fov, 20, 120) : SETTINGS.fov.default;
+    const pxPerRad = ((win && win.innerHeight) || DEFAULT_VIEW_HEIGHT) / 2 / Math.tan(fov * Math.PI / 360);
+    setProp('gap', cross, '--gap', `${crosshairGap(v.spread == null ? WEAPON.SPREAD_HIP : v.spread, aiming, pxPerRad)}px`);
+    setClass('aiming', cross, 'tb-aiming', aiming);
+    setClass('onTarget', cross, 'tb-on-target', !!v.onTarget);
 
     const p = v.prompt;
     const ex = clamp(v.extractProgress || 0, 0, 1);
@@ -645,6 +1108,17 @@ export function createUI(rootElement) {
     flashTimers[kind] = later(() => { flashTimers[kind] = 0; node.classList.remove('tb-go'); }, FLASH_MS[kind]);
   }
 
+  /** Crosshair feedback for a shot that landed: 'hit', 'weak' (the eye) or 'kill'. */
+  function hitmarker(kind) {
+    if (dead || !own(HIT_MS, kind)) return;
+    hitmark.classList.remove('tb-go');
+    hitmark.setAttribute('data-kind', kind);
+    void hitmark.offsetWidth; // restart the CSS animation
+    hitmark.classList.add('tb-go');
+    if (hitTimer) { clearTimeout(hitTimer); timers.delete(hitTimer); }
+    hitTimer = later(() => { hitTimer = 0; hitmark.classList.remove('tb-go'); }, HIT_MS[kind]);
+  }
+
   function removeToast(node) {
     const i = liveToasts.indexOf(node);
     if (i >= 0) liveToasts.splice(i, 1);
@@ -676,11 +1150,11 @@ export function createUI(rootElement) {
     for (const id of timers) clearTimeout(id);
     timers.clear();
     liveToasts.length = 0;
-    cb.start = cb.customize = cb.resume = cb.restart = cb.again = cb.change = cb.done = null;
+    for (const k of Object.keys(cb)) cb[k] = null;
     down.clear();
     held.clear();
     wrap.remove();
   }
 
-  return { showTitle, showCustomize, showHUD, showPause, showResult, update, flash, toast, setMuted, dispose };
+  return { showTitle, showCustomize, showSettings, showHUD, showPause, showResult, update, flash, hitmarker, toast, setMuted, dispose };
 }

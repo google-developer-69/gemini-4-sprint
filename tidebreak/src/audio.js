@@ -1,14 +1,18 @@
 // Tidebreak audio: every sound is synthesised with the Web Audio API. No files.
 // Importing in Node is safe; every method is a no-op until unlock() succeeds.
 
+import { WEAPON } from './config.js';
 import { clamp } from './util.js';
 
-const MASTER_LEVEL = 0.8;
+const MASTER_LEVEL = 0.8;     // master gain until setVolume says otherwise
 const SMOOTH = 0.35;          // seconds, ambient parameter smoothing
 const MUTE_SMOOTH = 0.03;
 const STEP_GAP = 0.12;        // seconds between footsteps, so they cannot stack
 // Minimum seconds between two plays of the same animal sound, so a startled flock cannot stack.
 const ANIMAL_GAP = { gulls: 2.5, flutter: 0.6, hooves: 0.8, scuttle: 0.35, splashSmall: 0.25 };
+// Minimum seconds between two plays of the same gun sound. A held trigger can never stack shots,
+// and the margin under the fire interval keeps frame-time jitter from swallowing a real one.
+const GUN_GAP = { shot: WEAPON.FIRE_INTERVAL * 0.8, dry: 0.1, hit: 0.03, hitWeak: 0.03 };
 const MAX_VOICES = 28;
 const INSECT_FROM = 0.5;      // tide at which the evening insects start to fade in
 const INSECT_SPAN = 0.35;     // ...and how much further until they are at full level
@@ -20,9 +24,11 @@ export function createAudio() {
   let ctx = null;
   let disposed = false;
   let muted = false;
+  let volume = MASTER_LEVEL;
   let voices = 0;
   let lastStep = -1;
   const lastAnimal = Object.create(null);
+  const lastGun = Object.create(null);
   let noiseBuf = null;
   let n = null;               // long-lived nodes
   const loops = [];           // sources to stop on dispose
@@ -61,7 +67,7 @@ export function createAudio() {
     noiseBuf = makeNoise();
 
     // mix -> muffle (swimming) -> limiter -> master -> speakers
-    const master = gainNode(muted ? 0 : MASTER_LEVEL);
+    const master = gainNode(muted ? 0 : volume);
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -12; limiter.knee.value = 6; limiter.ratio.value = 14;
     limiter.attack.value = 0.003; limiter.release.value = 0.2;
@@ -320,6 +326,76 @@ export function createAudio() {
     splashSmall(out, t) {
       tone(out, t, { f: 480, f2: 900, dur: 0.06, vol: 0.035, attack: 0.003 });
       noise(out, t + 0.01, { type: 'bandpass', f: 3200, f2: 900, q: 0.7, dur: 0.22, vol: 0.07, attack: 0.008 });
+    },
+    // ---- the pulse pistol ----
+    shot(out, t) {
+      // a falling pulse, a crack and a low thump, then a short soft tail; low-passed so rapid fire is not harsh
+      const p = jitter(0.05);
+      tone(out, t, { type: 'square', f: 900 * p, f2: 150, dur: 0.085, vol: 0.085, lp: 2600, attack: 0.001 });
+      noise(out, t, { type: 'bandpass', f: 1900, f2: 520, q: 0.8, dur: 0.065, vol: 0.085, attack: 0.001 });
+      tone(out, t, { f: 155 * p, f2: 55, dur: 0.12, vol: 0.12, attack: 0.002 });
+      noise(out, t + 0.03, { f: 900, f2: 300, dur: 0.2, vol: 0.022, attack: 0.02 });
+    },
+    dry(out, t) {
+      noise(out, t, { type: 'bandpass', f: 3200, q: 3, dur: 0.025, vol: 0.06, attack: 0.001 });
+      tone(out, t, { type: 'square', f: 190, dur: 0.03, vol: 0.03, lp: 1200, attack: 0.001 });
+    },
+    reloadStart(out, t) {
+      // catch click, then the spent cell sliding out
+      noise(out, t, { type: 'highpass', f: 2500, dur: 0.035, vol: 0.06, attack: 0.001 });
+      tone(out, t + 0.03, { type: 'triangle', f: 520, f2: 250, dur: 0.13, vol: 0.05, attack: 0.01 });
+      noise(out, t + 0.03, { type: 'bandpass', f: 950, f2: 400, q: 1.2, dur: 0.14, vol: 0.04, attack: 0.015 });
+    },
+    reloadDone(out, t) {
+      // two-part clack: the cell seats, the slide locks, and the charge comes up
+      noise(out, t, { type: 'bandpass', f: 1500, q: 1.5, dur: 0.045, vol: 0.1, attack: 0.001 });
+      tone(out, t, { f: 170, f2: 105, dur: 0.05, vol: 0.08, attack: 0.001 });
+      noise(out, t + 0.09, { type: 'bandpass', f: 2700, q: 1.5, dur: 0.04, vol: 0.11, attack: 0.001 });
+      tone(out, t + 0.09, { type: 'square', f: 245, f2: 180, dur: 0.05, vol: 0.05, lp: 2000, attack: 0.001 });
+      tone(out, t + 0.11, { f: 620, f2: 1240, dur: 0.14, vol: 0.035, attack: 0.02 });
+    },
+    hit(out, t) {
+      tone(out, t, { type: 'triangle', f: 1400, dur: 0.035, vol: 0.06, attack: 0.001 });
+      noise(out, t, { type: 'highpass', f: 5000, dur: 0.02, vol: 0.03, attack: 0.001 });
+    },
+    hitWeak(out, t) {
+      tone(out, t, { f: 2100, dur: 0.12, vol: 0.075, attack: 0.001 });
+      tone(out, t, { f: 3150, dur: 0.09, vol: 0.035, attack: 0.001 });
+      noise(out, t, { type: 'highpass', f: 6000, dur: 0.025, vol: 0.03, attack: 0.001 });
+    },
+    destroy(out, t) {
+      // a crunchy burst falling in pitch, with a few sparks after it
+      noise(out, t, { f: 3200, f2: 180, dur: 0.5, vol: 0.17, attack: 0.002 });
+      tone(out, t, { type: 'sawtooth', f: 420, f2: 45, dur: 0.55, vol: 0.11, lp: 1400, attack: 0.002 });
+      tone(out, t, { type: 'square', f: 95, f2: 38, dur: 0.4, vol: 0.1, lp: 600, attack: 0.002 });
+      for (let i = 0; i < 3; i++) noise(out, t + 0.12 + i * 0.1 * jitter(0.3), { type: 'highpass', f: 4500, dur: 0.045, vol: 0.06, attack: 0.002 });
+    },
+    respawn(out, t) {
+      // a distant descending whine: something arriving out of sight
+      tone(out, t, { type: 'sawtooth', f: 1300, f2: 260, dur: 1.1, vol: 0.035, lp: 1500, attack: 0.15 });
+      tone(out, t, { f: 1950, f2: 390, dur: 1.1, vol: 0.02, attack: 0.2 });
+      noise(out, t, { type: 'bandpass', f: 2400, f2: 600, q: 1.5, dur: 1.0, vol: 0.015, attack: 0.2 });
+    },
+    ammo(out, t) {
+      tone(out, t, { type: 'triangle', f: 1250, dur: 0.05, vol: 0.06, attack: 0.001 });
+      tone(out, t + 0.06, { type: 'triangle', f: 1660, dur: 0.07, vol: 0.06, attack: 0.001 });
+      noise(out, t, { type: 'bandpass', f: 3800, q: 2, dur: 0.04, vol: 0.04, attack: 0.001 });
+    },
+    heal(out, t) {
+      tone(out, t, { f: 392, f2: 523.25, dur: 0.3, vol: 0.07, attack: 0.04 });
+      tone(out, t + 0.12, { f: 659.25, dur: 0.4, vol: 0.06, attack: 0.04 });
+      tone(out, t, { type: 'triangle', f: 196, dur: 0.45, vol: 0.04, attack: 0.06 });
+    },
+    stash(out, t) {
+      // coins dropping into the hold over a warm chord
+      [1318.5, 1568, 2093, 1760].forEach((f, i) => tone(out, t + i * 0.05, { f: f * jitter(0.01), dur: 0.12, vol: 0.05, attack: 0.001 }));
+      tone(out, t, { type: 'triangle', f: 392, dur: 0.5, vol: 0.07, attack: 0.02 });
+      tone(out, t + 0.1, { type: 'triangle', f: 523.25, dur: 0.5, vol: 0.06, attack: 0.02 });
+    },
+    bolt(out, t) {
+      // an incoming energy whoosh that swells as it arrives
+      noise(out, t, { type: 'bandpass', f: 400, f2: 2600, q: 1.2, dur: 0.38, vol: 0.09, attack: 0.22 });
+      tone(out, t, { type: 'sawtooth', f: 180, f2: 520, dur: 0.38, vol: 0.05, lp: 1800, attack: 0.24 });
     }
   };
 
@@ -334,6 +410,9 @@ export function createAudio() {
     } else if (Object.prototype.hasOwnProperty.call(ANIMAL_GAP, name)) {
       if (lastAnimal[name] != null && t - lastAnimal[name] < ANIMAL_GAP[name]) return;
       lastAnimal[name] = t;
+    } else if (Object.prototype.hasOwnProperty.call(GUN_GAP, name)) {
+      if (lastGun[name] != null && t - lastGun[name] < GUN_GAP[name]) return;
+      lastGun[name] = t;
     }
     const volume = clamp(opts && typeof opts.volume === 'number' ? opts.volume : 1, 0, 2);
     if (volume <= 0) return;
@@ -374,7 +453,15 @@ export function createAudio() {
   function setMuted(on) {
     muted = !!on;
     if (!ctx || disposed) return;
-    n.master.gain.setTargetAtTime(muted ? 0 : MASTER_LEVEL, nowT(), MUTE_SMOOTH);
+    n.master.gain.setTargetAtTime(muted ? 0 : volume, nowT(), MUTE_SMOOTH);
+  }
+
+  /** Master volume, 0..1. While muted it is remembered and applied on unmute. */
+  function setVolume(value) {
+    if (!Number.isFinite(value)) return;
+    volume = clamp(value, 0, 1);
+    if (!ctx || disposed) return;
+    n.master.gain.setTargetAtTime(muted ? 0 : volume, nowT(), MUTE_SMOOTH);
   }
 
   function dispose() {
@@ -389,8 +476,9 @@ export function createAudio() {
   }
 
   return {
-    unlock, play, setAmbient, setMuted, dispose,
+    unlock, play, setAmbient, setMuted, setVolume, dispose,
     get muted() { return muted; },
+    get volume() { return volume; },
     /** The long-lived nodes (master, sea, wind, drone...) or null before unlock. For tests and debugging. */
     get nodes() { return n; }
   };

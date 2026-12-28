@@ -16,25 +16,54 @@ browsers only load JavaScript modules from a server. The page tells you so if yo
 
 ## How to play
 
-- **Goal:** carry loot back to the boat before the 3:30 clock runs out.
-- **Loot only counts if you extract.** Get caught, drown or miss the boat and you bank nothing.
-- **Sentries see in cones and hear sprinting.** Crouch to sneak. An EMP stuns the ones nearby.
+- **Goal:** stash loot on the boat, then leave on it before the clock and the tide run out.
+- **Stash trips.** Carry loot to the boat and hold E to stash it; go back for more. Stashed loot is
+  safe; loot still in your pack when the run ends is lost. Leave on the boat to keep the whole stash.
+- **Sentries see in cones and hear sprinting and gunfire.** Crouch to sneak, or shoot them: the eye
+  is the weak point. An EMP stuns the ones nearby.
 - **The tide floods the lowlands first.** Cheap crates on the beach sink early; relics sit on the
   guarded peak. The boardwalk to the boat always stays above water.
+- **Ammo boxes and medkits** are scattered around the island, and destroyed sentries can drop them.
 
 | Key | Action |
 |---|---|
 | W A S D | Move |
 | Mouse | Look |
+| Left mouse | Fire |
+| Right mouse | Aim |
+| R | Reload |
 | Shift | Sprint (loud, uses stamina) |
 | C | Crouch (quiet) |
 | Space | Jump |
-| E (hold) | Open a crate, board the boat |
+| E (hold) | Open a crate, stash at the boat, leave |
 | Q | EMP, 2 charges |
 | Esc or P | Pause |
 | M | Mute |
 
 On a phone: left thumb moves, drag the right side to look, on-screen buttons do the rest.
+
+### Difficulty
+
+| | Easy | Normal | Hard | Nightmare |
+|---|---|---|---|---|
+| Clock | 5:30 | 4:30 | 3:45 | 3:20 |
+| Sentries | 5 | 8 | 11 | 14 |
+| Kept at least this many | — | — | 6 | 10 |
+| Sentries shoot back | no | no | yes | yes |
+| Aim assist | strong | light | minimal | none |
+| Ammo | unlimited | find it, reload | less | scarce |
+| Loot markers | yes | yes | no | no |
+| Score multiplier | x1 | x1.5 | x2.5 | x4 |
+
+On Hard and Nightmare destroyed sentries are replaced. A replacement only arrives at least 42 m
+away, on dry ground, and where you cannot see it; if no such spot exists it waits.
+
+Score is stashed loot plus 50 per sentry destroyed, times the multiplier. Every number above lives
+in `src/config.js`.
+
+**Settings** (title screen or pause): mouse sensitivity, invert look, hold or toggle aim, field of
+view, volume, graphics quality, camera shake, sentry vision cones. **Customise** changes your
+character: body, skin, hair, outfit and colours.
 
 The island is the same for everyone on a given day. Add `?seed=123` to the address for a fixed one.
 
@@ -50,6 +79,9 @@ src/config.js, util.js  shared numbers, colours and helpers
 src/run.js, main.js     one run of the game; renderer, menus and wiring
 src/world.js            island, tide, sky, dock
 src/player.js, input.js movement, camera, controls
+src/character.js        the customisable person
+src/weapon.js           the pulse pistol
+src/animals.js          gulls, crabs, deer, rabbits, fish, fireflies
 src/enemies.js          sentry drones
 src/loot.js             crates and the extraction point
 src/ui.js, ui.css       menus and in-run display
@@ -67,7 +99,9 @@ node tests/run.mjs
 
 ## Not yet checked by a person
 
-- Mouse look with the pointer captured, and real touch controls on a phone (an automated browser
-  cannot do either).
+- Mouse look and shooting with the pointer captured, and touch controls on a phone (an automated
+  browser cannot do either; it was driven with scripted input instead).
 - How it sounds.
-- Performance on a low-end laptop or phone (it held 61 fps in the automated browser).
+- Whether each difficulty feels fair over real runs.
+- Frame rate: the automated browser is capped near 30 fps whatever is drawn, so real performance
+  is unmeasured. Settings has a Low quality option if it runs slowly.

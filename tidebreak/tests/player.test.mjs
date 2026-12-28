@@ -1,6 +1,7 @@
 // Player and input tests. Run from the tidebreak folder: node tests/player.test.mjs
 import assert from 'node:assert/strict';
-import { CFG, DEFAULT_LOOK, normaliseLook } from '../src/config.js';
+import * as THREE from 'three';
+import { CFG, WEAPON, SETTINGS, DEFAULT_LOOK, normaliseLook, difficultyById } from '../src/config.js';
 import { mulberry32 } from '../src/util.js';
 import { createPlayer } from '../src/player.js';
 import * as inputModule from '../src/input.js';
@@ -10,12 +11,13 @@ const P = CFG.PLAYER;
 const DT = 1 / 60;
 let frames = 0, passed = 0;
 
-function make(worldOverrides = {}, look) {
+function make(worldOverrides = {}, look, difficulty) {
   const ctx = makeCtx();
+  ctx.bus.on('heal', (data) => ctx.events.push({ name: 'heal', ...data }));
   const world = stubWorld(worldOverrides);
   const input = stubInput();
   const camera = stubCamera();
-  const player = createPlayer({ scene: ctx.scene, camera, world, input, bus: ctx.bus, look });
+  const player = createPlayer({ scene: ctx.scene, camera, world, input, bus: ctx.bus, look, difficulty });
   return { ctx, world, input, camera, player, events: ctx.events };
 }
 
@@ -47,6 +49,8 @@ function test(name, fn) {
 const hSpeed = (pl) => Math.hypot(pl.velocity.x, pl.velocity.z);
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: got ${a}, wanted ${b} +/- ${tol}`);
 const flat = { heightAt: () => 0, spawn: { x: 0, z: 0, yaw: 0 }, obstacles: [] };
+/** Shortest signed angle from a to b. */
+const angle = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
 test('walks in the camera forward direction at WALK speed, starting snappily', () => {
   const env = make();
@@ -546,6 +550,255 @@ test('a jump goes through anticipation, push-off, tuck, reach and an absorbing l
   assert.ok(fallBend > 0.2 && fallBend < 1.0, `falling off a ledge keeps the legs loose, with no tuck: ${fallBend}`);
 });
 
+// ---------- gunplay ----------
+test('aimDir is the camera forward, unit length, and aimOrigin is the camera position, every frame', () => {
+  const rng = mulberry32(9);
+  const env = make();
+  const { player, camera, input } = env;
+  const fwd = new THREE.Vector3();
+  const check = () => {
+    camera.updateMatrixWorld(true);
+    camera.getWorldDirection(fwd);
+    near(player.aimDir.length(), 1, 1e-9, 'unit length');
+    near(player.aimDir.distanceTo(fwd), 0, 1e-9, 'through the crosshair');
+    near(player.aimOrigin.distanceTo(camera.position), 0, 0, 'from the camera');
+  };
+  check();
+  step(env, 600, DT, (i) => {
+    if (i % 30 === 0) { input.move.x = rng.range(-1, 1); input.move.z = rng.range(-1, 1); player.aiming = rng() < 0.5; input.crouch = rng() < 0.2; }
+    if (rng() < 0.05) { input.jumpPressed = true; player.addRecoil(0.02, 0.01); player.setFiring(); }
+    input.lookDX = rng.range(-0.1, 0.1); input.lookDY = rng.range(-0.05, 0.05);
+    check();
+  });
+  check();
+  // Yaw 0, level: straight down -Z, as the contract defines yaw.
+  const flatEnv = make(flat);
+  flatEnv.player.camPitch = 0;
+  step(flatEnv, 2);
+  near(flatEnv.player.aimDir.distanceTo(new THREE.Vector3(0, 0, -1)), 0, 1e-9, 'yaw 0 faces -Z');
+});
+
+test('aiming tightens the camera, narrows the view, slows movement, cancels sprint and turns the body', () => {
+  const env = make(flat);
+  const { player, camera, input } = env;
+  step(env, 60);
+  const openDist = Math.hypot(camera.position.x, camera.position.z), openFov = camera.fov, openSide = camera.position.x;
+  near(openFov, 60, 0.01, 'base field of view');
+  input.lookDX = 1.0;                                       // look away first: the body is not facing the camera heading
+  step(env, 30);
+  assert.ok(Math.abs(angle(player.yaw, player.camYaw)) > 0.9, 'standing still, the body ignores the camera');
+  player.aiming = true;
+  step(env, 45);
+  const dx = camera.position.x - player.position.x, dz = camera.position.z - player.position.z;
+  assert.ok(Math.hypot(dx, dz) < openDist * 0.6, `the camera moves in: ${Math.hypot(dx, dz)} from ${openDist}`);
+  const rightX = Math.cos(player.camYaw), rightZ = -Math.sin(player.camYaw);
+  const side = dx * rightX + dz * rightZ;
+  assert.ok(side > 0.45 && side < openSide + 0.01, `still over the right shoulder: ${side}`);
+  near(camera.fov, 60 * (WEAPON.AIM_FOV / SETTINGS.fov.default), 0.3, 'field of view eases to the aim value, relative to the base');
+  near(angle(player.yaw, player.camYaw), 0, 0.01, 'the body faces where the camera looks');
+  assert.equal(player.character.group.visible, true);
+  assert.equal(player.character.gunDrawn, true, 'the pistol is in the hand');
+
+  // The crosshair ray passes clear of the body: wide of the right shoulder.
+  const head = new THREE.Vector3(player.position.x, player.position.y + 1.3, player.position.z);
+  const t = head.clone().sub(player.aimOrigin).dot(player.aimDir);
+  const closest = player.aimOrigin.clone().addScaledVector(player.aimDir, t);
+  assert.ok(Math.hypot(closest.x - head.x, closest.z - head.z) > 0.42, 'the character does not block the crosshair');
+
+  input.move.z = 1; input.sprint = true;
+  step(env, 60);
+  near(hSpeed(player), P.WALK * WEAPON.AIM_MOVE_FACTOR, 0.05, 'aim-walk speed, sprint ignored');
+  assert.equal(player.sprinting, false);
+  near(player.stamina, 1, 1e-9, 'and no stamina spent');
+  input.move.z = 0; input.move.x = -1;                      // strafe: the body keeps facing the aim
+  step(env, 40);
+  near(angle(player.yaw, player.camYaw), 0, 0.01, 'strafing while aiming does not turn the body away');
+  input.sprint = false; input.move.x = 0; input.crouch = true; input.move.z = 1;
+  step(env, 40);
+  assert.ok(hSpeed(player) < P.CROUCH && hSpeed(player) > P.CROUCH * WEAPON.AIM_MOVE_FACTOR - 0.05, 'crouch-aim is slower than a crouch-walk');
+  input.crouch = false;
+
+  player.aiming = false; input.sprint = true;
+  step(env, 90);
+  near(hSpeed(player), P.SPRINT, 0.05, 'sprint is back after the aim');
+  input.move.z = 0; input.sprint = false;
+  step(env, 120);
+  near(camera.fov, openFov, 0.1, 'field of view returns');
+  near(Math.hypot(camera.position.x - player.position.x, camera.position.z - player.position.z), openDist, 0.05, 'camera returns');
+
+  // A slower turn while zoomed: the same mouse travel turns the view less.
+  const a = make(flat), b = make(flat);
+  b.player.aiming = true;
+  step(a, 40); step(b, 40, DT, () => { b.player.aiming = true; });
+  a.input.lookDX = 0.2; b.input.lookDX = 0.2;
+  step(a, 1); step(b, 1);
+  assert.ok(Math.abs(b.player.camYaw) < Math.abs(a.player.camYaw) * 0.8 && Math.abs(b.player.camYaw) > 0.1, 'zoomed look is proportionally slower');
+
+  // Aiming is dropped in the water and when dead.
+  const wet = make();
+  wet.player.aiming = true;
+  wet.world.seaLevel = wet.world.heightAt(0, 95) + 3;
+  step(wet, 120, DT, () => { wet.player.aiming = true; });
+  assert.equal(wet.player.swimming, true);
+  assert.ok(wet.camera.fov > 58, 'no zoom while swimming');
+});
+
+test('setFiring turns the body to the camera for about a second and is loud, briefly', () => {
+  const env = make(flat);
+  const { player, input } = env;
+  input.lookDX = -1.4;
+  step(env, 30);
+  assert.ok(Math.abs(angle(player.yaw, player.camYaw)) > 1.2);
+  assert.ok(player.noise < 0.02);
+  player.setFiring();
+  assert.equal(player.noise, 1, 'heard at once');
+  step(env, 12);
+  near(angle(player.yaw, player.camYaw), 0, 0.03, 'hip fire turns the body to the camera within 0.2 s');
+  assert.equal(player.noise, 1, 'still loud a fifth of a second later');
+  assert.equal(player.character.gunDrawn, true);
+  step(env, 40);
+  assert.ok(player.noise < 0.05, `then quiet again: ${player.noise}`);
+  input.lookDX = 1.0;
+  step(env, 10);
+  near(angle(player.yaw, player.camYaw), 0, 0.2, 'still following the camera inside the second');
+  step(env, 70);
+  input.lookDX = 1.0;
+  step(env, 20);
+  assert.ok(Math.abs(angle(player.yaw, player.camYaw)) > 0.8, 'after about a second the body is its own again');
+  player.hp = 0;
+  player.setFiring();
+  assert.ok(player.noise < 0.05, 'a dead player fires nothing');
+});
+
+test('lookScale scales one frame of look, then resets to 1', () => {
+  const env = make(flat);
+  const { player, input } = env;
+  step(env, 5);
+  assert.equal(player.lookScale, 1);
+  player.lookScale = 0.25;
+  input.lookDX = 0.4; input.lookDY = 0.1;
+  const pitch = player.camPitch;
+  step(env, 1);
+  near(player.camYaw, -0.1, 1e-9, 'a quarter of the turn');
+  near(player.camPitch, pitch - 0.025, 1e-9, 'and of the pitch');
+  assert.equal(player.lookScale, 1, 'reset for the next frame');
+  input.lookDX = 0.4;
+  step(env, 1);
+  near(player.camYaw, -0.5, 1e-9, 'the next frame is at full speed');
+  for (const bad of [NaN, -3, 7, undefined]) {
+    const before = player.camYaw;
+    player.lookScale = bad; input.lookDX = 0.1;
+    step(env, 1);
+    assert.ok(Math.abs(player.camYaw - before) <= 0.1 + 1e-9 && Number.isFinite(player.camYaw), 'bad values never speed the look up');
+    assert.equal(player.lookScale, 1);
+  }
+});
+
+test('addRecoil kicks the camera and recovers to the same aim; less with shake off; nudgeAim stays', () => {
+  const env = make(flat);
+  const { player, camera } = env;
+  step(env, 30);
+  const pitch = camera.rotation.x, yaw = camera.rotation.y, base = player.camPitch;
+  player.addRecoil(WEAPON.RECOIL_PITCH, 0.004);
+  step(env, 1);
+  assert.ok(camera.rotation.x > pitch + WEAPON.RECOIL_PITCH * 0.7, `kicks up: ${camera.rotation.x - pitch}`);
+  assert.ok(camera.rotation.y > yaw + 0.002, 'and sideways');
+  assert.ok(player.aimDir.y > Math.sin(pitch) + 0.005, 'the shot direction follows the kick');
+  let last = camera.rotation.x;
+  step(env, 20, DT, () => { assert.ok(camera.rotation.x <= last + 1e-12, 'recovers smoothly, never bounces'); last = camera.rotation.x; });
+  step(env, 40);
+  near(camera.rotation.x, pitch, 1e-3, 'back on the aim point');
+  near(camera.rotation.y, yaw, 1e-3, 'in yaw too');
+  assert.equal(player.camPitch, base, 'the aim itself never drifted');
+
+  // Held fire: the kick settles at a small climb instead of running away.
+  let peak = 0;
+  step(env, 300, DT, (i) => { if (i % 10 === 0) player.addRecoil(WEAPON.RECOIL_PITCH, 0); peak = Math.max(peak, camera.rotation.x - pitch); });
+  assert.ok(peak > WEAPON.RECOIL_PITCH * 0.9 && peak < WEAPON.RECOIL_PITCH * 3, `bounded climb under held fire: ${peak}`);
+  for (let i = 0; i < 100; i += 1) player.addRecoil(1, 1);
+  step(env, 1);
+  assert.ok(camera.rotation.x - pitch < 0.1, 'and capped whatever is thrown at it');
+  step(env, 90);
+
+  player.setOptions({ shake: false });
+  player.addRecoil(WEAPON.RECOIL_PITCH, 0);
+  step(env, 1);
+  const calm = camera.rotation.x - pitch;
+  assert.ok(calm > 0 && calm < WEAPON.RECOIL_PITCH * 0.3, `shake off keeps only a hint: ${calm}`);
+  player.setOptions({ shake: true });
+  step(env, 60);
+  for (const bad of [NaN, undefined, Infinity]) player.addRecoil(bad, bad);
+  step(env, 1);
+  near(camera.rotation.x, pitch, 1e-3, 'bad kicks are ignored');
+
+  player.nudgeAim(0.05, 0.02);
+  step(env, 30);
+  near(player.camPitch, base + 0.02, 1e-9, 'a nudge is a real change of aim');
+  near(camera.rotation.y, yaw + 0.05, 1e-3, 'in yaw as well');
+  player.nudgeAim(0, 99); player.nudgeAim(NaN, NaN);
+  assert.ok(player.camPitch <= 0.55 + 1e-9 && Number.isFinite(player.camYaw), 'clamped like any look');
+});
+
+test('heal raises hp up to the maximum and emits heal', () => {
+  const env = make(flat);
+  const { player, events } = env;
+  const heals = () => events.filter((e) => e.name === 'heal').map((e) => e.amount);
+  player.damage(60, 0, 0);
+  player.heal(35);
+  assert.equal(player.hp, P.MAX_HP - 25);
+  player.heal(35);
+  assert.equal(player.hp, P.MAX_HP, 'capped at the maximum');
+  assert.deepEqual(heals(), [35, 25], 'reports what was actually restored');
+  for (const bad of [0, -5, NaN, undefined]) player.heal(bad);
+  assert.equal(heals().length, 2);
+  player.damage(1000, 0, 0);
+  player.heal(50);
+  assert.equal(player.hp, 0, 'the dead stay dead');
+  assert.equal(heals().length, 2);
+});
+
+test('setOptions changes the base field of view, live, and the aim and sprint views follow it', () => {
+  const env = make(flat);
+  const { player, camera, input } = env;
+  step(env, 10);
+  player.setOptions({ fov: 80 });
+  near(camera.fov, 80, 1e-9, 'shown at once, so the settings menu previews it');
+  step(env, 60);
+  near(camera.fov, 80, 0.01, 'and it holds');
+  player.aiming = true;
+  step(env, 60);
+  near(camera.fov, 80 * (WEAPON.AIM_FOV / SETTINGS.fov.default), 0.3, 'the aim zoom is relative to the base');
+  player.aiming = false;
+  input.move.z = 1; input.sprint = true;
+  step(env, 120);
+  assert.ok(camera.fov > 85, 'the sprint kick sits on top of the new base');
+  input.move.z = 0; input.sprint = false;
+  player.setOptions({ fov: SETTINGS.fov.default });
+  step(env, 120);
+  near(camera.fov, SETTINGS.fov.default, 0.1, 'back to the default');
+  for (const bad of [undefined, null, {}, { fov: NaN }, { fov: -4 }, { fov: 500 }, { shake: 'yes' }]) player.setOptions(bad);
+  step(env, 10);
+  near(camera.fov, SETTINGS.fov.default, 0.1, 'bad options change nothing');
+  player.dispose();
+  assert.equal(camera.fov, 60, 'dispose puts the camera back as it found it');
+});
+
+test('difficulty.carrySlow replaces MAX_CARRY_SLOW when a difficulty is given', () => {
+  for (const id of ['easy', 'normal', 'nightmare']) {
+    const d = difficultyById(id);
+    const env = make(flat, undefined, d);
+    env.player.carryWeight = 1;
+    env.input.move.z = 1;
+    step(env, 120);
+    near(hSpeed(env.player), P.WALK * (1 - d.carrySlow), 0.05, `${id}: loaded walk speed`);
+  }
+  assert.ok(difficultyById('easy').carrySlow < P.MAX_CARRY_SLOW, 'easy really is lighter');
+  const odd = make(flat, undefined, { carrySlow: NaN });
+  odd.player.carryWeight = 1; odd.input.move.z = 1;
+  step(odd, 120);
+  near(hSpeed(odd.player), P.WALK * (1 - P.MAX_CARRY_SLOW), 0.05, 'a bad value falls back');
+});
+
 // ---------- input.js against a minimal fake DOM ----------
 function fakeDom() {
   class Target {
@@ -669,7 +922,7 @@ test('input.js: touch stick, look drag, buttons, dispose removes elements', () =
     const overlay = dom.parent.children[1];
     assert.equal(overlay.style.display, 'block');
     const buttons = overlay.children.filter((c) => c.attrs.role === 'button');
-    assert.equal(buttons.length, 5);
+    assert.equal(buttons.length, 8);
     for (const b of buttons) {
       const px = Number(/width:(\d+)px/.exec(b.style.cssText)[1]);
       assert.ok(px >= 56, 'buttons are at least 56 px');
@@ -722,6 +975,187 @@ test('input.js: touch stick, look drag, buttons, dispose removes elements', () =
     input.dispose();
     assert.equal(dom.parent.children.length, 1, 'touch interface removed');
     assert.equal(dom.win.listenerCount + dom.doc.listenerCount + dom.canvas.listenerCount, 0);
+    assert.equal(buttons.reduce((n, b) => n + b.listenerCount, 0), 0, 'button listeners removed');
+  } finally { delete globalThis.window; delete globalThis.document; }
+});
+
+test('input.js: fire, aim, reload, the capturing click, sensitivity, invert and aim toggle', () => {
+  const dom = fakeDom();
+  globalThis.window = dom.win; globalThis.document = dom.doc;
+  try {
+    const input = inputModule.createInput(dom.canvas);
+    const idle = () => [input.fire, input.firePressed, input.aim, input.reloadPressed];
+    assert.deepEqual(idle(), [false, false, false, false]);
+    assert.equal(dom.canvas.fire('contextmenu').prevented, true, 'right-click on the canvas opens no menu');
+
+    // The click that captures the pointer is not a shot.
+    dom.doc.fire('mousedown', { button: 0 });
+    assert.deepEqual(idle(), [false, false, false, false], 'not locked: no shot');
+    dom.doc.fire('mouseup', { button: 0 });
+    dom.canvas.fire('click');
+    assert.equal(input.locked, true, 'the click captured the pointer');
+    assert.deepEqual(idle(), [false, false, false, false], 'and fired nothing');
+
+    dom.doc.fire('mousedown', { button: 0 });
+    assert.deepEqual([input.fire, input.firePressed], [true, true]);
+    input.endFrame();
+    assert.deepEqual([input.fire, input.firePressed], [true, false], 'held, but pressed is one frame');
+    dom.doc.fire('mouseup', { button: 0 });
+    assert.equal(input.fire, false);
+    // A press and release inside one frame still reads as pressed until endFrame.
+    dom.doc.fire('mousedown', { button: 0 }); dom.doc.fire('mouseup', { button: 0 });
+    assert.deepEqual([input.fire, input.firePressed], [false, true]);
+    input.endFrame();
+
+    dom.doc.fire('mousedown', { button: 2 });
+    assert.equal(input.aim, true, 'right button aims while held');
+    assert.equal(input.fire, false);
+    input.endFrame();
+    assert.equal(input.aim, true);
+    dom.doc.fire('mouseup', { button: 2 });
+    assert.equal(input.aim, false);
+    dom.doc.fire('mousedown', { button: 1 });
+    assert.deepEqual(idle(), [false, false, false, false], 'the middle button does nothing');
+
+    dom.win.fire('keydown', { code: 'KeyR' });
+    assert.equal(input.reloadPressed, true);
+    dom.win.fire('keydown', { code: 'KeyR', repeat: true });
+    input.endFrame();
+    assert.equal(input.reloadPressed, false, 'one frame, and key repeat is not a press');
+    dom.win.fire('keyup', { code: 'KeyR' });
+
+    // Sensitivity and invert, applied live to the mouse.
+    const look = (mx, my) => { dom.doc.fire('mousemove', { movementX: mx, movementY: my }); const out = [input.lookDX, input.lookDY]; input.endFrame(); return out; };
+    const [bx, by] = look(100, 40);
+    assert.ok(bx > 0 && by > 0);
+    input.setOptions({ sensitivity: 2.5 });
+    let [x, y] = look(100, 40);
+    near(x, bx * 2.5, 1e-12, 'sensitivity multiplies the turn');
+    near(y, by * 2.5, 1e-12, 'and the pitch');
+    input.setOptions({ sensitivity: 0.2, invertY: true });
+    [x, y] = look(100, 40);
+    near(x, bx * 0.2, 1e-12, 'low sensitivity');
+    near(y, -by * 0.2, 1e-12, 'inverted vertical look');
+    input.setOptions({ invertY: false });
+    [x, y] = look(100, 40);
+    near(y, by * 0.2, 1e-12, 'a partial update keeps the other options');
+    for (const bad of [undefined, null, {}, { sensitivity: NaN }, { sensitivity: 'fast' }, { invertY: 1 }]) input.setOptions(bad);
+    [x, y] = look(100, 40);
+    near(x, bx * 0.2, 1e-12, 'bad options change nothing');
+    input.setOptions({ sensitivity: 1e9 });
+    assert.ok(look(100, 0)[0] < bx * 6, 'absurd sensitivity is capped');
+    input.setOptions({ sensitivity: 1 });
+
+    // Aim as a toggle.
+    input.setOptions({ aimToggle: true });
+    dom.doc.fire('mousedown', { button: 2 }); dom.doc.fire('mouseup', { button: 2 });
+    assert.equal(input.aim, true, 'one click turns the aim on');
+    input.endFrame();
+    assert.equal(input.aim, true);
+    dom.doc.fire('mousedown', { button: 2 }); dom.doc.fire('mouseup', { button: 2 });
+    assert.equal(input.aim, false, 'the next turns it off');
+    dom.doc.fire('mousedown', { button: 2 }); dom.doc.fire('mouseup', { button: 2 });
+    input.setOptions({ aimToggle: false });
+    assert.equal(input.aim, false, 'switching the option off drops a latched aim');
+
+    // Nothing sticks: blur, losing the pointer, and menus.
+    input.setOptions({ aimToggle: true });
+    dom.doc.fire('mousedown', { button: 2 }); dom.doc.fire('mousedown', { button: 0 });
+    assert.deepEqual([input.fire, input.aim], [true, true]);
+    dom.win.fire('blur');
+    assert.deepEqual(idle(), [false, false, false, false], 'blur releases the trigger and the aim');
+    input.setOptions({ aimToggle: false });
+    dom.doc.fire('mousedown', { button: 0 }); dom.doc.fire('mousedown', { button: 2 });
+    input.releaseLock();
+    assert.deepEqual(idle(), [false, false, false, false], 'so does losing the pointer');
+    input.requestLock();
+    dom.doc.fire('mousedown', { button: 0 }); dom.doc.fire('mousedown', { button: 2 }); dom.win.fire('keydown', { code: 'KeyR' });
+    assert.deepEqual(idle(), [true, true, true, true]);
+    input.setEnabled(false);
+    assert.deepEqual(idle(), [false, false, false, false], 'everything reads idle in a menu');
+    dom.doc.fire('mousedown', { button: 0 }); dom.win.fire('keydown', { code: 'KeyR' });
+    assert.deepEqual(idle(), [false, false, false, false]);
+    input.setEnabled(true);
+    assert.deepEqual(idle(), [false, false, false, false], 'and nothing carries over');
+    input.dispose();
+    assert.equal(dom.win.listenerCount + dom.doc.listenerCount + dom.canvas.listenerCount, 0, 'every listener removed');
+  } finally { delete globalThis.window; delete globalThis.document; }
+});
+
+test('input.js: touch FIRE, AIM and RELOAD buttons, clear of the others and of the centre', () => {
+  const dom = fakeDom();
+  globalThis.window = dom.win; globalThis.document = dom.doc;
+  try {
+    const input = inputModule.createInput(dom.canvas);
+    const touch = (type, identifier, clientX, clientY, target = dom.canvas) =>
+      dom.win.fire(type, { changedTouches: [{ identifier, clientX, clientY, target }] });
+    touch('touchstart', 1, 100, 300); touch('touchend', 1, 100, 300);
+    const overlay = dom.parent.children[1];
+    const buttons = overlay.children.filter((c) => c.attrs.role === 'button');
+    const by = (label) => buttons.find((b) => b.textContent === label);
+    const rect = (b) => {
+      const css = b.style.cssText, n = (re) => Number(re.exec(css)[1]);
+      const size = n(/width:(\d+)px/), right = n(/right:calc\((\d+)px/), bottom = n(/bottom:calc\((\d+)px/);
+      return { size, right, bottom, right2: right + size, top: bottom + size };
+    };
+    for (const label of ['FIRE', 'AIM', 'RELOAD']) assert.ok(by(label) && rect(by(label)).size >= 56, `${label} is at least 56 px`);
+    assert.ok(rect(by('FIRE')).size > rect(by('JUMP')).size, 'FIRE is the big one');
+    const rects = buttons.map(rect);
+    for (let i = 0; i < rects.length; i += 1) for (let j = i + 1; j < rects.length; j += 1) {
+      const a = rects[i], b = rects[j];
+      const apart = a.right2 <= b.right || b.right2 <= a.right || a.top <= b.bottom || b.top <= a.bottom;
+      assert.ok(apart, `${buttons[i].textContent} and ${buttons[j].textContent} overlap`);
+    }
+    // On a 390 x 844 phone and an 844 x 390 one, no button reaches the crosshair or the stick's rest spot.
+    for (const [w, h] of [[390, 844], [844, 390]]) for (const r of rects) {
+      const left = w - r.right2, rightEdge = w - r.right, top = h - r.top, bottom = h - r.bottom;
+      assert.ok(left >= 0, 'on screen');
+      const overCentre = left < w / 2 + 40 && rightEdge > w / 2 - 40 && top < h / 2 + 40 && bottom > h / 2 - 40;
+      assert.equal(overCentre, false, `a button covers the crosshair at ${w}x${h}`);
+      assert.ok(left >= 140 || r.bottom >= 148, 'clear of the resting stick');
+    }
+
+    // FIRE is held, and a thumb that drags on it keeps turning the camera.
+    by('FIRE').fire('touchstart', { changedTouches: [{ identifier: 7, clientX: 600, clientY: 300 }] });
+    assert.deepEqual([input.fire, input.firePressed], [true, true]);
+    input.endFrame();
+    assert.deepEqual([input.fire, input.firePressed], [true, false]);
+    touch('touchmove', 7, 640, 290, by('FIRE'));
+    assert.ok(input.lookDX > 0.1 && input.lookDY < 0, 'the firing thumb steers');
+    input.setOptions({ sensitivity: 2, invertY: true });
+    input.endFrame();
+    touch('touchmove', 7, 680, 280, by('FIRE'));
+    assert.ok(input.lookDX > 0.3 && input.lookDY > 0, 'touch look honours sensitivity and invert');
+    input.endFrame();
+    by('FIRE').fire('touchend'); touch('touchend', 7, 680, 280, by('FIRE'));
+    assert.equal(input.fire, false);
+
+    by('AIM').fire('touchstart'); by('AIM').fire('touchend');
+    assert.equal(input.aim, true, 'AIM toggles on');
+    input.endFrame();
+    assert.equal(input.aim, true);
+    by('AIM').fire('touchstart'); by('AIM').fire('touchend');
+    assert.equal(input.aim, false, 'and off');
+
+    by('RELOAD').fire('touchstart');
+    assert.equal(input.reloadPressed, true);
+    input.endFrame();
+    assert.equal(input.reloadPressed, false);
+    by('RELOAD').fire('touchend');
+
+    // A mouse event synthesised from a tap must not fire a second shot.
+    dom.doc.fire('mousedown', { button: 0 });
+    assert.equal(input.fire, false);
+
+    by('AIM').fire('touchstart'); by('FIRE').fire('touchstart');
+    input.setEnabled(false);
+    assert.deepEqual([input.fire, input.firePressed, input.aim], [false, false, false]);
+    input.setEnabled(true);
+    assert.deepEqual([input.fire, input.aim], [false, false], 'menus clear the trigger and the aim toggle');
+    by('AIM').fire('touchstart');
+    dom.win.fire('blur');
+    assert.equal(input.aim, false, 'so does a blur');
+    input.dispose();
     assert.equal(buttons.reduce((n, b) => n + b.listenerCount, 0), 0, 'button listeners removed');
   } finally { delete globalThis.window; delete globalThis.document; }
 });

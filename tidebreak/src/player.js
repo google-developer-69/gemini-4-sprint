@@ -1,7 +1,7 @@
 // The player: movement, collision, third-person camera, and the pose that drives its character.
 // Runs headless (no window or document) so the merge test can step it in Node.
 import * as THREE from 'three';
-import { CFG } from './config.js';
+import { CFG, WEAPON, SETTINGS } from './config.js';
 import { clamp, lerp, damp, angleDelta, resolveCircles } from './util.js';
 import { createCharacter, strideLength } from './character.js';
 
@@ -30,7 +30,19 @@ const PITCH_MIN = -1.2, PITCH_MAX = 0.55, PITCH_START = -0.22;
 const CAM_CLEAR = 0.35, CAM_MIN_FRAC = 0.12, FOV_KICK = 8;
 const EYE_STAND = 1.55, EYE_CROUCH = 1.15, EYE_SWIM = 1.3;
 
-export function createPlayer({ scene, camera, world, input, bus, look }) {
+// Gunplay. Numbers the design owns are in WEAPON; these shape the camera around them.
+const AIM_DIST = 2.1, AIM_SHOULDER = 0.56, AIM_RISE = 0.1;   // the tighter over-the-shoulder camera
+const AIM_EASE = 13;                      // how fast the camera and stance move in and out of the aim
+const AIM_TURN_RATE = 22;                 // the body snaps to the camera heading when aiming or firing
+const FIRE_FACE_SECONDS = 1.0;            // after a shot from the hip the body keeps facing the camera
+const FIRE_NOISE_SECONDS = 0.25;          // a shot is as loud as a sprint for this long
+const RECOIL_RECOVER = 11;                // 1/s: the kick decays back to the aim point
+const RECOIL_MAX = 0.09;                  // radians of accumulated kick
+const RECOIL_CALM = 0.25;                 // share of the kick kept when camera shake is off
+const CLEAR_SHOULDER = 0.33;              // while aiming, hide the body if the crosshair would cross it
+const AIM_CROUCH_FACTOR = 0.8;             // a crouch is already slow: aiming costs it less
+
+export function createPlayer({ scene, camera, world, input, bus, look, difficulty }) {
   const character = createCharacter(look);
   scene.add(character.group);
 
@@ -54,10 +66,17 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     camYaw: spawn.yaw || 0,
     camPitch: PITCH_START,
     sprinting: false,
+    // Gunplay. `aiming`, `lookScale` and `reloadProgress` are written by weapon.js every frame.
+    aimOrigin: new THREE.Vector3(),
+    aimDir: new THREE.Vector3(0, 0, -1),
+    aiming: false,
+    lookScale: 1,
+    reloadProgress: 0,
     character,
     setLook(next) { character.setLook(next); },
-    update, damage, dispose
+    update, damage, heal, addRecoil, nudgeAim, setOptions, setFiring, dispose
   };
+  const carrySlow = difficulty && Number.isFinite(difficulty.carrySlow) ? clamp(difficulty.carrySlow, 0, 0.95) : P.MAX_CARRY_SLOW;
 
   // Movement state
   let coyote = 0, jumpBuffer = 0, windup = 0, exhausted = false, regenDelay = 0;
@@ -70,7 +89,9 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
   const pose = {};
 
   // Camera state
-  const baseFov = camera.fov;
+  const originalFov = camera.fov;
+  let baseFov = camera.fov, shake = true;
+  let aimB = 0, fireFace = 0, fireNoise = 0, firePulse = 0, recoilP = 0, recoilY = 0;
   const pivot = new THREE.Vector3();
   const camGoal = new THREE.Vector3();
   let camReady = false, camFrac = 1, eyeH = EYE_STAND, disposed = false;
@@ -156,9 +177,23 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     // --- look ---
     const ldx = Number.isFinite(input.lookDX) ? input.lookDX : 0;
     const ldy = Number.isFinite(input.lookDY) ? input.lookDY : 0;
-    player.camYaw -= ldx;
+    // Aim-assist friction is good for one frame; a zoomed view turns proportionally slower.
+    const aimNow = alive && !!player.aiming && !player.swimming;
+    aimB = lerp(aimB, aimNow ? 1 : 0, damp(AIM_EASE, dt));
+    if (aimB < 1e-4) aimB = 0;
+    const lookMul = clamp(Number.isFinite(player.lookScale) ? player.lookScale : 1, 0, 1) * lerp(1, aimFov() / baseFov, aimB);
+    player.lookScale = 1;
+    player.camYaw -= ldx * lookMul;
     if (Math.abs(player.camYaw) > 1e4) player.camYaw %= Math.PI * 2;
-    player.camPitch = clamp(player.camPitch - ldy, PITCH_MIN, PITCH_MAX);
+    player.camPitch = clamp(player.camPitch - ldy * lookMul, PITCH_MIN, PITCH_MAX);
+    {
+      const k = 1 - damp(RECOIL_RECOVER, dt);
+      recoilP *= k; recoilY *= k;
+      if (Math.abs(recoilP) < 1e-6) recoilP = 0;
+      if (Math.abs(recoilY) < 1e-6) recoilY = 0;
+    }
+    if (fireFace > 0) fireFace = Math.max(0, fireFace - dt);
+    const facingCamera = aimNow || (fireFace > 0 && alive && !player.swimming);
     const sinY = Math.sin(player.camYaw), cosY = Math.cos(player.camYaw);
 
     // --- wish direction, camera-relative ---
@@ -175,10 +210,10 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
 
     // --- stance, sprint, stamina ---
     const carry = clamp(player.carryWeight || 0, 0, 1);
-    const carryMul = 1 - P.MAX_CARRY_SLOW * carry;
+    const carryMul = 1 - carrySlow * carry;
     player.crouching = alive && !!input.crouch && !player.swimming;
     const sprinting = alive && !!input.sprint && moving && mz > -0.2 && !player.crouching &&
-      !player.swimming && !exhausted && player.stamina > 0;
+      !player.swimming && !exhausted && player.stamina > 0 && !aimNow;
     if (sprinting) {
       player.stamina = Math.max(0, player.stamina - P.STAMINA_DRAIN * dt);
       regenDelay = REGEN_DELAY;
@@ -192,6 +227,7 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
 
     let maxSpeed = player.swimming ? P.SWIM : player.crouching ? P.CROUCH : sprinting ? P.SPRINT : P.WALK;
     maxSpeed *= carryMul;
+    if (aimNow) maxSpeed *= player.crouching ? Math.max(WEAPON.AIM_MOVE_FACTOR, AIM_CROUCH_FACTOR) : WEAPON.AIM_MOVE_FACTOR;
     if (!player.swimming && player.grounded && player.waterDepth > 0) {
       maxSpeed *= 1 - WADE_SLOW * clamp(player.waterDepth / CFG.SWIM_DEPTH, 0, 1);
     }
@@ -332,9 +368,14 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     else noiseTarget = lerp(0.5, 1, clamp((hSpeed - walkEff) / Math.max(0.01, sprintEff - walkEff), 0, 1));
     player.noise = clamp(lerp(player.noise, noiseTarget, damp(12, dt)), 0, 1);
     if (landed) player.noise = Math.max(player.noise, player.crouching ? 0.25 : 0.6);
+    if (fireNoise > 0) { fireNoise -= dt; player.noise = 1; }
 
-    // --- facing ---
-    if (moving) {
+    // --- facing: the way it moves, or the way the camera looks while the gun is up ---
+    if (facingCamera) {
+      const turn = angleDelta(player.yaw, player.camYaw) * damp(AIM_TURN_RATE, dt);
+      player.yaw += turn;
+      yawRate = turn / dt;
+    } else if (moving) {
       const target = Math.atan2(-wx, -wz);
       const turn = angleDelta(player.yaw, target) * damp(TURN_RATE, dt);
       player.yaw += turn;
@@ -347,11 +388,13 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     stepOffset *= 1 - damp(14, dt);
     if (flinch > 0) flinch = Math.max(0, flinch - dt);
 
-    animate(dt, hSpeed, walkEff, sprintEff, carry, alive, stride);
+    animate(dt, hSpeed, walkEff, sprintEff, carry, alive, stride, facingCamera);
     updateCamera(dt, sprintEff, walkEff, hSpeed);
   }
 
-  function animate(dt, hSpeed, walkEff, sprintEff, carry, alive, stride) {
+  function aimFov() { return baseFov * (WEAPON.AIM_FOV / SETTINGS.fov.default); }
+
+  function animate(dt, hSpeed, walkEff, sprintEff, carry, alive, stride, gunUp) {
     packW = lerp(packW, carry, damp(6, dt));
     character.group.position.set(position.x, position.y + stepOffset, position.z);
     character.group.rotation.y = player.yaw;
@@ -370,6 +413,13 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     pose.carry = packW;
     pose.flinch = flinch / 0.3;
     pose.flinchSide = flinchSide;
+    // The body turns towards the camera heading over a few frames; the chest covers the rest at once.
+    pose.aim = gunUp ? 1 : 0;
+    pose.aimPitch = player.camPitch + recoilP;
+    pose.aimYaw = gunUp ? angleDelta(player.yaw, player.camYaw + recoilY) : 0;
+    pose.fire = firePulse;
+    pose.reload = Number.isFinite(player.reloadProgress) ? player.reloadProgress : 0;
+    firePulse = 0;
     character.update(dt, pose);
   }
 
@@ -419,12 +469,13 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     // The head must itself be above ground and sea, or every ray from it starts blocked.
     pivot.y = Math.max(pivot.y, H(pivot.x, pivot.z) + 0.4, world.seaLevel + 0.25);
 
-    const yaw = player.camYaw, pitch = player.camPitch;
+    const yaw = player.camYaw + recoilY, pitch = clamp(player.camPitch + recoilP, PITCH_MIN, PITCH_MAX + RECOIL_MAX);
     const sinY = Math.sin(yaw), cosY = Math.cos(yaw), sinP = Math.sin(pitch), cosP = Math.cos(pitch);
+    const dist = lerp(CAM_DIST, AIM_DIST, aimB), shoulder = lerp(CAM_SHOULDER, AIM_SHOULDER, aimB), rise = lerp(CAM_RISE, AIM_RISE, aimB);
     camGoal.set(
-      pivot.x + cosY * CAM_SHOULDER + sinY * cosP * CAM_DIST,
-      pivot.y + CAM_RISE - sinP * CAM_DIST,
-      pivot.z - sinY * CAM_SHOULDER + cosY * cosP * CAM_DIST
+      pivot.x + cosY * shoulder + sinY * cosP * dist,
+      pivot.y + rise - sinP * dist,
+      pivot.z - sinY * shoulder + cosY * cosP * dist
     );
 
     const frac = clearFraction(pivot, camGoal);
@@ -436,11 +487,17 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     if (Number.isFinite(cx) && Number.isFinite(cy) && Number.isFinite(cz)) camera.position.set(cx, cy, cz);
     camera.rotation.set(pitch, yaw, 0, 'YXZ');
 
-    // Too close to see past the character: hide it instead of filling the screen.
-    character.group.visible = camFrac * CAM_DIST > 0.9;
+    // The shot leaves the camera through the crosshair: exactly this frame's view, after smoothing.
+    player.aimOrigin.copy(camera.position);
+    player.aimDir.set(-sinY * cosP, sinP, -cosY * cosP);
+
+    // Too close to see past the character: hide it instead of filling the screen. While aiming it
+    // must also stay clear of the crosshair, which a camera squeezed against a wall cannot promise.
+    character.group.visible = camFrac * dist > 0.9 && (aimB < 0.5 || camFrac * shoulder > CLEAR_SHOULDER);
 
     const kick = player.sprinting ? clamp((hSpeed - walkEff) / Math.max(0.01, sprintEff - walkEff), 0, 1) : 0;
-    const fov = lerp(camera.fov, baseFov + FOV_KICK * kick, damp(6, dt));
+    const want = lerp(baseFov + FOV_KICK * kick, aimFov(), aimB);
+    const fov = lerp(camera.fov, want, damp(aimB > 0.02 ? AIM_EASE : 6, dt));
     if (Math.abs(fov - camera.fov) > 0.005) { camera.fov = fov; camera.updateProjectionMatrix(); }
   }
 
@@ -460,16 +517,61 @@ export function createPlayer({ scene, camera, world, input, bus, look }) {
     emit('hurt', { amount });
   }
 
+  /** Raises hp up to the maximum. Emits `heal { amount }` with what was actually restored. */
+  function heal(amount) {
+    if (disposed || !(amount > 0) || player.hp <= 0) return;
+    const before = player.hp;
+    player.hp = Math.min(P.MAX_HP, player.hp + amount);
+    emit('heal', { amount: player.hp - before });
+  }
+
+  /** Camera kick in radians (pitch up, yaw left). It decays back, so the aim point is not lost. */
+  function addRecoil(pitch, yaw) {
+    if (disposed) return;
+    const k = shake ? 1 : RECOIL_CALM;
+    if (Number.isFinite(pitch)) recoilP = clamp(recoilP + pitch * k, -RECOIL_MAX, RECOIL_MAX);
+    if (Number.isFinite(yaw)) recoilY = clamp(recoilY + yaw * k, -RECOIL_MAX, RECOIL_MAX);
+  }
+
+  /** A small permanent pull on the camera angles (aim assist). */
+  function nudgeAim(dyaw, dpitch) {
+    if (disposed) return;
+    if (Number.isFinite(dyaw)) player.camYaw += dyaw;
+    if (Number.isFinite(dpitch)) player.camPitch = clamp(player.camPitch + dpitch, PITCH_MIN, PITCH_MAX);
+  }
+
+  /** Base field of view in degrees, and whether camera kick is shown in full. */
+  function setOptions(options) {
+    if (disposed) return;
+    const o = options || {};
+    if (Number.isFinite(o.fov) && o.fov > 1 && o.fov < 179) {
+      // Move the live view by the same amount, so a change in the menu shows at once.
+      const shift = o.fov - baseFov;
+      baseFov = o.fov;
+      if (shift !== 0) { camera.fov = clamp(camera.fov + shift, 1, 179); camera.updateProjectionMatrix(); }
+    }
+    if (typeof o.shake === 'boolean') shake = o.shake;
+  }
+
+  /** Called by weapon.js on every shot: face the camera heading for a while, and be heard. */
+  function setFiring() {
+    if (disposed || player.hp <= 0) return;
+    fireFace = FIRE_FACE_SECONDS;
+    fireNoise = FIRE_NOISE_SECONDS;
+    firePulse = 1;
+    player.noise = 1;
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
     scene.remove(character.group);
     character.dispose();
-    if (camera.fov !== baseFov) { camera.fov = baseFov; camera.updateProjectionMatrix(); }
+    if (camera.fov !== originalFov) { camera.fov = originalFov; camera.updateProjectionMatrix(); }
   }
 
   // Place the model and camera before the first frame so nothing renders at the origin.
-  animate(1 / 60, 0, P.WALK, P.SPRINT, 0, true, strideLength(0));
+  animate(1 / 60, 0, P.WALK, P.SPRINT, 0, true, strideLength(0), false);
   updateCamera(1 / 60, P.SPRINT, P.WALK, 0);
 
   return player;

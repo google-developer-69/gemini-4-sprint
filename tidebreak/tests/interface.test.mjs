@@ -731,10 +731,746 @@ await test('customise: after onDone the title works again; dispose leaves nothin
   assert.equal(doc.root.children.length, 0);
 });
 
+// ================= version 3: difficulty, settings, gun HUD, score breakdown =================
+const { DIFFICULTIES, DEFAULT_DIFFICULTY, SETTINGS, normaliseSettings, WEAPON } = await import('../src/config.js');
+const { aimAssistWord, difficultyFacts, formatSetting, formatMult, crosshairGap } = await import('../src/ui.js');
+
+const allNodes = (n, out = []) => { out.push(n); for (const c of n.children) allNodes(c, out); return out; };
+const listenerCount = (doc) => allNodes(doc.root).reduce((sum, n) => { for (const set of n.listeners.values()) sum += set.size; return sum; }, 0);
+const diffOptions = (doc) => doc.root.find('tb-diff-list').findAll('tb-dopt');
+const diffOption = (doc, id) => diffOptions(doc).find((o) => o.getAttribute('data-id') === id);
+const checkedDiff = (doc) => diffOptions(doc).filter((o) => o.getAttribute('aria-checked') === 'true').map((o) => o.getAttribute('data-id'));
+const DIFF_IDS = DIFFICULTIES.map((d) => d.id);
+
+await test('helpers: aim assist words, difficulty facts, setting formats, crosshair gap', () => {
+  assert.deepEqual([1, 0.45, 0.15, 0].map(aimAssistWord), ['Strong', 'Light', 'Minimal', 'None']);
+  assert.equal(formatMult(1.5), '\u00d71.5');
+  assert.equal(formatMult(4), '\u00d74');
+  const facts = difficultyFacts({ runSeconds: 330, sentries: 5, infiniteAmmo: true, aimAssist: 1, scoreMult: 1 });
+  assert.deepEqual(facts, ['5:30 clock', '5 sentries', 'unlimited ammo', 'aim assist: Strong', 'score \u00d71']);
+  assert.ok(difficultyFacts({ runSeconds: 200, sentries: 14, infiniteAmmo: false, aimAssist: 0, scoreMult: 4 }).includes('find ammo'));
+  assert.equal(formatSetting('sensitivity', 1), '1.00x');
+  assert.equal(formatSetting('fov', 62), '62\u00b0');
+  assert.equal(formatSetting('volume', 0.8), '80%');
+  assert.ok(crosshairGap(0.03, false, 600) > crosshairGap(0.01, false, 600));
+  assert.ok(crosshairGap(0.03, true, 600) < crosshairGap(0.03, false, 600));
+  assert.ok(crosshairGap(50, false, 600) <= 44 && crosshairGap(0, true, 600) >= 2);
+});
+
+await test('title: the difficulty picker is built from DIFFICULTIES and marks the chosen one', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const picked = [];
+  const chosen = DIFF_IDS.at(-2);
+  ui.showTitle({ best: 0, difficulty: chosen, onStart() {}, onDifficulty: (id) => picked.push(id) });
+  assert.equal(doc.root.find('tb-diff-list').getAttribute('role'), 'radiogroup');
+  const opts = diffOptions(doc);
+  assert.equal(opts.length, DIFFICULTIES.length);
+  assert.equal(opts.length, 4);
+  DIFFICULTIES.forEach((d, i) => {
+    assert.equal(opts[i].getAttribute('data-id'), d.id);
+    assert.equal(opts[i].getAttribute('role'), 'radio');
+    assert.equal(opts[i].tagName, 'BUTTON');
+    assert.equal(opts[i].find('tb-dname').textContent, d.label);
+    assert.equal(opts[i].find('tb-dblurb').textContent, d.blurb);
+    const facts = opts[i].find('tb-dfacts').textContent;
+    assert.ok(facts.includes(formatClock(d.runSeconds)), `${d.id}: clock`);
+    assert.ok(facts.includes(`${d.sentries} sentries`), `${d.id}: sentries`);
+    assert.ok(facts.includes(d.infiniteAmmo ? 'unlimited ammo' : 'find ammo'), `${d.id}: ammo`);
+    assert.ok(facts.includes(aimAssistWord(d.aimAssist)), `${d.id}: aim assist`);
+    assert.ok(facts.includes(formatMult(d.scoreMult)), `${d.id}: multiplier`);
+  });
+  assert.deepEqual(checkedDiff(doc), [chosen], 'the given difficulty is selected, and only that');
+  assert.deepEqual(opts.filter((o) => o.getAttribute('tabindex') === '0').map((o) => o.getAttribute('data-id')), [chosen], 'one tab stop');
+  assert.equal(picked.length, 0, 'showing is not choosing');
+
+  const other = DIFF_IDS[0];
+  diffOption(doc, other).click();
+  assert.deepEqual(picked, [other]);
+  assert.deepEqual(checkedDiff(doc), [other], 'the choice shows even before the coordinator re-shows the title');
+  diffOption(doc, other).click();
+  assert.deepEqual(picked, [other], 'choosing the selected one again is not a change');
+
+  ui.showTitle({ best: 0, onStart() {} });
+  assert.deepEqual(checkedDiff(doc), [DEFAULT_DIFFICULTY], 'no difficulty given: the default');
+  diffOption(doc, other).click(); // no onDifficulty: must not throw
+  ui.showTitle({ best: 0, difficulty: 'nope', onStart() {} });
+  assert.deepEqual(checkedDiff(doc), [DEFAULT_DIFFICULTY], 'an unknown id falls back');
+
+  ui.showHUD();
+  diffOption(doc, DIFF_IDS[1]).click();
+  assert.deepEqual(checkedDiff(doc), [DEFAULT_DIFFICULTY], 'a hidden picker is inert');
+  ui.dispose();
+});
+
+await test('title: re-showing from onDifficulty keeps focus in the picker, is cheap and leaks nothing', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const best = Object.fromEntries(DIFF_IDS.map((id, i) => [id, i % 2 ? 0 : 500 + i * 350]));
+  let cur = DIFF_IDS[1];
+  let starts = 0;
+  const calls = [];
+  const show = () => ui.showTitle({
+    best: best[cur], difficulty: cur, onStart: () => starts++, onCustomize() {}, onSettings() {},
+    onDifficulty: (id) => { calls.push(id); cur = id; show(); }
+  });
+  show();
+  const startBtn = doc.root.find('tb-title').find('tb-btn-primary');
+  assert.equal(doc.focused, startBtn);
+  const nodes = allNodes(doc.root).length;
+  const elementListeners = listenerCount(doc);
+  const windowListeners = doc.defaultView.count();
+  const bestShown = () => (doc.root.find('tb-best').visible ? doc.root.find('tb-best-num').textContent : null);
+  const expectBest = (id) => (best[id] > 0 ? formatValue(best[id]) : null);
+
+  let at = 1;
+  const press = (k) => {
+    const ev = diffOption(doc, DIFF_IDS[at]).fire('keydown', key(k));
+    return ev;
+  };
+  const moves = [['ArrowRight', 2], ['ArrowDown', 3], ['ArrowRight', 0], ['ArrowLeft', 3], ['ArrowUp', 2], ['Home', 0], ['End', 3]];
+  for (const [k, to] of moves) {
+    const before = calls.length;
+    const ev = press(k);
+    at = to;
+    assert.equal(ev.prevented, true, k);
+    assert.equal(calls.length, before + 1, `${k}: onDifficulty once`);
+    assert.equal(calls.at(-1), DIFF_IDS[to], `${k}: the right id`);
+    assert.deepEqual(checkedDiff(doc), [DIFF_IDS[to]]);
+    assert.equal(doc.focused, diffOption(doc, DIFF_IDS[to]), `${k}: focus follows the selection, not the Start button`);
+    assert.equal(bestShown(), expectBest(DIFF_IDS[to]), `${k}: the best is the chosen difficulty's`);
+    assert.ok(doc.root.find('tb-goal').textContent.includes(formatClock(DIFFICULTIES[to].runSeconds)), `${k}: the goal reads from the chosen clock`);
+    assert.ok(doc.root.find('tb-best').textContent.includes(DIFFICULTIES[to].label) || !doc.root.find('tb-best').visible);
+  }
+  const n = calls.length;
+  const ev = diffOption(doc, DIFF_IDS[at]).fire('keydown', key('x'));
+  assert.notEqual(ev.prevented, true);
+  assert.equal(calls.length, n, 'other keys are left alone');
+
+  diffOption(doc, DIFF_IDS[1]).click();
+  assert.equal(calls.at(-1), DIFF_IDS[1]);
+  assert.equal(doc.focused, diffOption(doc, DIFF_IDS[1]));
+
+  for (let i = 0; i < 40; i++) { cur = DIFF_IDS[i % DIFF_IDS.length]; show(); }
+  assert.equal(allNodes(doc.root).length, nodes, 'no elements added');
+  assert.equal(listenerCount(doc), elementListeners, 'no element listeners added');
+  assert.equal(doc.defaultView.count(), windowListeners, 'no window listeners added');
+  assert.equal(doc.focused, startBtn, 'an ordinary show focuses Start');
+  const before = writes;
+  show();
+  assert.equal(writes - before, 0, 'showing the same title again writes nothing');
+
+  // Enter while a difficulty has focus starts the run with it
+  doc.defaultView.dispatch('keydown', key('Enter', { target: diffOption(doc, cur) }));
+  assert.equal(starts, 1);
+  ui.dispose();
+  assert.equal(listenerCount(doc), 0);
+});
+
+await test('title: Customise and Settings appear only with their callbacks', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const title = doc.root.find('tb-title');
+  const custom = title.find('tb-btn-secondary');
+  const settingsBtn = title.find('tb-btn-settings');
+  assert.equal(custom.textContent, 'Customise');
+  assert.equal(settingsBtn.textContent, 'Settings');
+  let starts = 0, customs = 0, opens = 0;
+  ui.showTitle({ onStart: () => starts++ });
+  assert.deepEqual([custom.visible, settingsBtn.visible], [false, false]);
+  settingsBtn.click();
+  ui.showTitle({ onStart: () => starts++, onSettings: () => opens++ });
+  assert.deepEqual([custom.visible, settingsBtn.visible], [false, true]);
+  ui.showTitle({ onStart: () => starts++, onCustomize: () => customs++ });
+  assert.deepEqual([custom.visible, settingsBtn.visible], [true, false]);
+  ui.showTitle({ onStart: () => starts++, onCustomize: () => customs++, onSettings: () => opens++ });
+  assert.deepEqual([custom.visible, settingsBtn.visible], [true, true]);
+  assert.equal(doc.focused, title.find('tb-btn-primary'), 'Start stays the primary, focused action');
+  doc.defaultView.dispatch('keydown', key('Enter', { target: settingsBtn }));
+  doc.defaultView.dispatch('keyup', key('Enter'));
+  assert.equal(starts, 0, 'Enter on Settings belongs to that button');
+  settingsBtn.click();
+  settingsBtn.click();
+  assert.deepEqual([starts, customs, opens], [0, 0, 1], 'a double click opens settings once');
+  ui.dispose();
+});
+
+await test('title: teaches firing, aiming, reloading, stashing and the chosen clock', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  for (const d of DIFFICULTIES) {
+    ui.showTitle({ difficulty: d.id, onStart() {} });
+    assert.ok(doc.root.find('tb-goal').textContent.includes(`${formatClock(d.runSeconds)} clock`), `${d.id}: goal names its clock`);
+  }
+  const keys = doc.root.find('tb-for-keys');
+  const caps = keys.findAll('tb-key').map((k) => k.textContent);
+  const labels = keys.findAll('tb-key-label').map((k) => k.textContent);
+  const rows = Object.fromEntries(caps.map((c, i) => [c, labels[i]]));
+  assert.match(rows['Left mouse'], /fire/i);
+  assert.match(rows['Right mouse'], /aim/i);
+  assert.match(rows.R, /reload/i);
+  assert.equal(caps.length, labels.length, 'one label per key');
+  const touch = doc.root.find('tb-for-touch').findAll('tb-pad').map((p) => p.textContent);
+  for (const b of ['Fire', 'Aim', 'Reload']) assert.ok(touch.includes(b), `touch: ${b}`);
+  const rules = doc.root.find('tb-rules').textContent;
+  assert.match(rules, /stash/i);
+  assert.match(rules, /several trips/i);
+  assert.match(rules, /gunfire draws/i);
+  assert.equal(doc.root.findAll('tb-rule').length, 3, 'still three rules');
+  ui.dispose();
+});
+
+// ---------- settings ----------
+const SET_KEYS = Object.keys(SETTINGS);
+const kindOf = (spec) => (spec.options ? 'options' : typeof spec.default === 'boolean' ? 'switch' : 'slider');
+const setRow = (doc, k) => doc.root.findAll('tb-set').find((r) => r.getAttribute('data-key') === k);
+const segChecked = (row) => row.findAll('tb-seg-opt').filter((o) => o.getAttribute('aria-checked') === 'true').map((o) => o.getAttribute('data-id'));
+const shownSettings = (doc) => Object.fromEntries(SET_KEYS.map((k) => {
+  const row = setRow(doc, k);
+  const kind = kindOf(SETTINGS[k]);
+  if (kind === 'slider') return [k, Number(row.find('tb-range').value)];
+  if (kind === 'switch') return [k, row.find('tb-switch').getAttribute('aria-checked') === 'true'];
+  return [k, segChecked(row)[0]];
+}));
+const settingsFoot = (doc, label) => doc.root.find('tb-settings-foot').findAll('tb-btn').find((b) => b.textContent === label);
+const CUSTOM_SETTINGS = normaliseSettings({ sensitivity: 1.5, invertY: true, aimToggle: false, fov: 80, volume: 0.35, quality: 'low', shake: false, cones: true });
+
+await test('settings: one control of the right kind per key of SETTINGS, showing the given values', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  assert.equal(typeof ui.showSettings, 'function');
+  const screen = doc.root.find('tb-settings');
+  assert.equal(screen.visible, false);
+  const changes = [];
+  ui.showTitle({ onStart() {}, onSettings() {} });
+  ui.showSettings({ settings: CUSTOM_SETTINGS, onChange: (s) => changes.push(s), onDone() {} });
+  assert.equal(screen.visible, true);
+  assert.equal(doc.root.find('tb-title').visible, false, 'it replaces the title');
+  assert.equal(doc.root.find('tb-hud').visible, false);
+  const rows = doc.root.findAll('tb-set');
+  assert.deepEqual(rows.map((r) => r.getAttribute('data-key')), SET_KEYS);
+  const kinds = new Set();
+  for (const k of SET_KEYS) {
+    const spec = SETTINGS[k];
+    const row = setRow(doc, k);
+    const kind = kindOf(spec);
+    kinds.add(kind);
+    assert.equal(row.getAttribute('data-kind'), kind, k);
+    assert.equal(row.find('tb-set-label').textContent, spec.label, `${k}: label from config`);
+    assert.equal(row.findAll('tb-range').length, kind === 'slider' ? 1 : 0);
+    assert.equal(row.findAll('tb-switch').length, kind === 'switch' ? 1 : 0);
+    assert.equal(row.findAll('tb-seg-opt').length, kind === 'options' ? spec.options.length : 0);
+    if (kind === 'slider') {
+      const input = row.find('tb-range');
+      assert.equal(input.tagName, 'INPUT');
+      assert.deepEqual([input.getAttribute('type'), input.getAttribute('min'), input.getAttribute('max'), input.getAttribute('step')],
+        ['range', String(spec.min), String(spec.max), String(spec.step)]);
+      assert.equal(row.find('tb-set-val').textContent, formatSetting(k, CUSTOM_SETTINGS[k]), `${k}: live value`);
+    } else if (kind === 'switch') {
+      assert.equal(row.find('tb-switch').getAttribute('role'), 'switch');
+      assert.equal(row.find('tb-switch-state').textContent, CUSTOM_SETTINGS[k] ? 'On' : 'Off', 'the state is written out, not colour alone');
+    } else {
+      assert.equal(row.find('tb-seg').getAttribute('role'), 'radiogroup');
+      assert.deepEqual(row.findAll('tb-seg-opt').map((o) => o.textContent), spec.options.map((o) => o.label));
+      assert.deepEqual(segChecked(row), [CUSTOM_SETTINGS[k]]);
+    }
+  }
+  assert.deepEqual([...kinds].sort(), ['options', 'slider', 'switch'], 'the config exercises all three kinds');
+  assert.equal(setRow(doc, 'sensitivity').find('tb-set-val').textContent, '1.50x');
+  assert.equal(setRow(doc, 'fov').find('tb-set-val').textContent, '80\u00b0');
+  assert.equal(setRow(doc, 'volume').find('tb-set-val').textContent, '35%');
+  assert.deepEqual(shownSettings(doc), CUSTOM_SETTINGS);
+  assert.ok(settingsFoot(doc, 'Reset to defaults') && settingsFoot(doc, 'Done'));
+  assert.equal(doc.focused, setRow(doc, SET_KEYS[0]).find('tb-range'), 'focus lands on the first control');
+  assert.equal(changes.length, 0, 'showing the screen is not a change');
+
+  ui.showSettings({ settings: { sensitivity: 50, quality: 'ultra', invertY: 'yes', extra: 1 }, onChange() {}, onDone() {} });
+  assert.deepEqual(shownSettings(doc), normaliseSettings({ sensitivity: 50, quality: 'ultra', invertY: 'yes' }), 'invalid input is normalised');
+  ui.showSettings();
+  assert.deepEqual(shownSettings(doc), normaliseSettings(null));
+  setRow(doc, 'invertY').find('tb-switch').click(); // no callbacks: must not throw
+  ui.dispose();
+});
+
+await test('settings: every change calls onChange with a full normalised object that differs only in that key', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const changes = [];
+  let current = { ...CUSTOM_SETTINGS };
+  ui.showSettings({ settings: current, onChange: (s) => changes.push(s), onDone() {} });
+  const expectChange = (k, value, what) => {
+    const got = changes.at(-1);
+    assert.deepEqual(got, { ...current, [k]: value }, what);
+    assert.deepEqual(got, normaliseSettings(got));
+    assert.deepEqual(shownSettings(doc), got, 'the panel shows what was reported');
+    current = got;
+  };
+  for (const k of SET_KEYS) {
+    const spec = SETTINGS[k];
+    const row = setRow(doc, k);
+    const kind = kindOf(spec);
+    const before = changes.length;
+    if (kind === 'slider') {
+      const input = row.find('tb-range');
+      const want = current[k] === spec.min ? spec.max : spec.min;
+      input.value = String(want);
+      input.fire('input'); // live while dragging
+      assert.equal(changes.length, before + 1, `${k}: one call`);
+      expectChange(k, want, k);
+      assert.equal(row.find('tb-set-val').textContent, formatSetting(k, want), 'the value beside the slider follows');
+      input.fire('change');
+      assert.equal(changes.length, before + 1, 'the change event after a drag is not a second change');
+      input.value = String(spec.max + 1000);
+      input.fire('input');
+      expectChange(k, spec.max, 'clamped through normaliseSettings');
+      assert.equal(Number(input.value), spec.max, 'the slider snaps back into range');
+      input.value = 'abc';
+      input.fire('input');
+      assert.equal(changes.length, before + 2, 'nonsense is ignored');
+      input.value = String(spec.min + spec.step * 3 + 1e-12);
+      input.fire('input');
+      assert.equal(changes.at(-1)[k], Number((spec.min + spec.step * 3).toFixed(6)), 'float noise is rounded to the step');
+      current = changes.at(-1);
+    } else if (kind === 'switch') {
+      const sw = row.find('tb-switch');
+      sw.click();
+      assert.equal(changes.length, before + 1, `${k}: one call`);
+      expectChange(k, !CUSTOM_SETTINGS[k], k);
+      assert.equal(sw.getAttribute('aria-checked'), String(current[k]));
+      sw.click();
+      expectChange(k, CUSTOM_SETTINGS[k], 'and back');
+    } else {
+      const opts = row.findAll('tb-seg-opt');
+      const ids = spec.options.map((o) => o.id);
+      const want = ids.find((id) => id !== current[k]);
+      opts[ids.indexOf(want)].click();
+      assert.equal(changes.length, before + 1, `${k}: one call`);
+      expectChange(k, want, k);
+      opts[ids.indexOf(want)].click();
+      assert.equal(changes.length, before + 1, 'picking the selected option again is not a change');
+      const i = ids.indexOf(want);
+      const ev = opts[i].fire('keydown', key('ArrowRight'));
+      const next = ids[(i + 1) % ids.length];
+      assert.equal(ev.prevented, true);
+      expectChange(k, next, 'arrow keys move and select');
+      assert.equal(doc.focused, opts[ids.indexOf(next)]);
+      opts[ids.indexOf(next)].fire('keydown', key('ArrowLeft'));
+      expectChange(k, want, 'and back');
+      assert.deepEqual(opts.filter((o) => o.getAttribute('tabindex') === '0').map((o) => o.getAttribute('data-id')), [want], 'one tab stop');
+    }
+  }
+  assert.equal(new Set(changes).size, changes.length, 'a new object every time');
+  changes.at(-1).quality = 'tampered';
+  assert.notEqual(shownSettings(doc).quality, 'tampered', 'the caller cannot reach the internal settings');
+  ui.dispose();
+});
+
+await test('settings: Reset restores every default; Done and Escape call onDone once; works over title and pause', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const changes = [];
+  const done = [];
+  ui.showSettings({ settings: CUSTOM_SETTINGS, onChange: (s) => changes.push(s), onDone: (s) => done.push(s) });
+  settingsFoot(doc, 'Reset to defaults').click();
+  assert.equal(changes.length, 1);
+  assert.deepEqual(changes[0], normaliseSettings(null));
+  for (const k of SET_KEYS) assert.equal(changes[0][k], SETTINGS[k].default, `${k} is back to its default`);
+  assert.deepEqual(shownSettings(doc), normaliseSettings(null));
+  assert.equal(setRow(doc, 'sensitivity').find('tb-set-val').textContent, formatSetting('sensitivity', SETTINGS.sensitivity.default));
+
+  const doneBtn = settingsFoot(doc, 'Done');
+  doneBtn.click();
+  doneBtn.click();
+  assert.equal(done.length, 1, 'a double click finishes once');
+  assert.deepEqual(done[0], normaliseSettings(null));
+
+  ui.showSettings({ settings: CUSTOM_SETTINGS, onChange: (s) => changes.push(s), onDone: (s) => done.push(s) });
+  for (const k of ['Enter', ' ']) {
+    const ev = key(k);
+    doc.defaultView.dispatch('keydown', ev);
+    doc.defaultView.dispatch('keyup', key(k));
+    assert.notEqual(ev.prevented, true, 'Enter and Space are left for the focused control');
+  }
+  const esc = key('Escape');
+  doc.defaultView.dispatch('keydown', esc);
+  doc.defaultView.dispatch('keydown', key('Escape', { repeat: true }));
+  doc.defaultView.dispatch('keyup', key('Escape'));
+  assert.equal(done.length, 2, 'Escape finishes once');
+  assert.equal(esc.prevented, true);
+  assert.deepEqual(done[1], CUSTOM_SETTINGS);
+
+  ui.showHUD();
+  doc.defaultView.dispatch('keydown', key('Escape'));
+  doneBtn.click();
+  settingsFoot(doc, 'Reset to defaults').click();
+  setRow(doc, 'invertY').find('tb-switch').click();
+  assert.deepEqual([done.length, changes.length], [2, 1], 'a hidden settings screen is inert');
+
+  // from pause: settings replaces the pause panel and the HUD, and onDone brings pause back
+  const pause = doc.root.find('tb-pause');
+  const screen = doc.root.find('tb-settings');
+  let backs = 0;
+  const showPause = () => ui.showPause({ onResume() {}, onRestart() {}, onQuit() {}, onSettings: () => ui.showSettings({ settings: CUSTOM_SETTINGS, onChange() {}, onDone: () => { backs++; showPause(); } }) });
+  showPause();
+  pause.findAll('tb-btn').find((b) => b.textContent === 'Settings').click();
+  assert.deepEqual([screen.visible, pause.visible, doc.root.find('tb-hud').visible], [true, false, false]);
+  settingsFoot(doc, 'Done').click();
+  assert.equal(backs, 1);
+  assert.deepEqual([screen.visible, pause.visible, doc.root.find('tb-hud').visible], [false, true, true]);
+
+  // from the title likewise
+  let titles = 0;
+  const showTitle = () => { titles++; ui.showTitle({ onStart() {}, onSettings: () => ui.showSettings({ settings: CUSTOM_SETTINGS, onDone: showTitle }) }); };
+  showTitle();
+  doc.root.find('tb-title').find('tb-btn-settings').click();
+  assert.equal(screen.visible, true);
+  doc.defaultView.dispatch('keydown', key('Escape'));
+  doc.defaultView.dispatch('keyup', key('Escape'));
+  assert.deepEqual([titles, screen.visible, doc.root.find('tb-title').visible], [2, false, true]);
+  ui.dispose();
+  assert.equal(doc.defaultView.count(), 0);
+  assert.equal(listenerCount(doc), 0);
+});
+
+await test('pause: only buttons with a callback are shown, and each calls its callback once', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  ui.showHUD();
+  const pause = doc.root.find('tb-pause');
+  const buttons = pause.findAll('tb-btn');
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Resume', 'Restart', 'Settings', 'Quit to title']);
+  const shown = () => buttons.filter((b) => b.visible).map((b) => b.textContent);
+  const calls = [];
+  const all = { onResume: () => calls.push('resume'), onRestart: () => calls.push('restart'), onSettings: () => calls.push('settings'), onQuit: () => calls.push('quit') };
+  ui.showPause(all);
+  assert.deepEqual(shown(), ['Resume', 'Restart', 'Settings', 'Quit to title']);
+  assert.equal(doc.focused, buttons[0]);
+  ui.showPause({ onResume: all.onResume, onRestart: all.onRestart });
+  assert.deepEqual(shown(), ['Resume', 'Restart']);
+  buttons[2].click();
+  buttons[3].click();
+  assert.deepEqual(calls, [], 'hidden buttons do nothing');
+  ui.showPause({ onSettings: all.onSettings, onQuit: all.onQuit });
+  assert.deepEqual(shown(), ['Settings', 'Quit to title']);
+  assert.equal(doc.focused, buttons[2], 'focus goes to the first button that is there');
+  buttons[0].click();
+  assert.deepEqual(calls, []);
+  ui.showPause({});
+  assert.deepEqual(shown(), []);
+  buttons.forEach((b, i) => {
+    ui.showPause(all);
+    b.click();
+    b.click();
+    assert.equal(calls.length, i + 1, `${b.textContent}: once`);
+  });
+  assert.deepEqual(calls, ['resume', 'restart', 'settings', 'quit']);
+  ui.dispose();
+});
+
+// ---------- gun HUD ----------
+const gunView = (over = {}) => baseView({
+  mag: 7, reserve: 24, reloading: 0, spread: WEAPON.SPREAD_HIP, aiming: false, onTarget: false,
+  sentries: 6, kills: 2, stashed: 1200, difficultyLabel: 'Normal', markers: [], ...over
+});
+const px = (s) => { assert.match(s, /^\d+px$/); return parseInt(s, 10); };
+
+await test('HUD: a view without any version 3 field does not throw and hides the new parts', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  ui.showHUD();
+  ui.update(baseView());
+  const hud = doc.root.find('tb-hud');
+  for (const cls of ['tb-ammo', 'tb-cue', 'tb-foes', 'tb-badge', 'tb-strip', 'tb-stash']) assert.equal(hud.find(cls).visible, false, cls);
+  assert.equal(hud.find('tb-value').visible, true);
+  assert.ok(px(hud.find('tb-cross').style.props['--gap']) > 0, 'the crosshair still has a sensible gap');
+  ui.update({ ...baseView(), mag: undefined, reserve: undefined, markers: null, stashed: null, spread: undefined });
+  assert.equal(hud.find('tb-ammo').visible, false);
+  ui.dispose();
+});
+
+await test('HUD: ammo shows mag and reserve, the infinity sign, the reload ring and the reload cue', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  ui.showHUD();
+  const hud = doc.root.find('tb-hud');
+  const ammo = hud.find('tb-ammo');
+  const cue = hud.find('tb-cue');
+  ui.update(gunView());
+  assert.equal(ammo.visible, true);
+  assert.equal(ammo.find('tb-ammo-mag').textContent, '7');
+  assert.equal(ammo.find('tb-ammo-reserve').textContent, '24');
+  assert.equal(cue.visible, false);
+  assert.equal(ammo.has('tb-low'), false);
+  ui.update(gunView({ mag: 2 }));
+  assert.equal(ammo.has('tb-low'), true, 'a nearly empty magazine is flagged');
+  assert.equal(cue.visible, false);
+
+  ui.update(gunView({ mag: 12, reserve: Infinity }));
+  assert.equal(ammo.find('tb-ammo-reserve').textContent, '\u221e');
+  assert.equal(ammo.find('tb-ammo-mag').textContent, '12');
+  assert.equal(cue.visible, false);
+
+  ui.update(gunView({ mag: 0, reserve: 24 }));
+  assert.equal(cue.visible, true);
+  assert.equal(cue.textContent, 'Press R to reload');
+  assert.equal(cue.getAttribute('data-kind'), 'reload');
+  assert.equal(ammo.has('tb-empty'), true);
+  ui.update(gunView({ mag: 0, reserve: 24, touch: true }));
+  assert.equal(cue.textContent, 'Tap RELOAD');
+  ui.update(gunView({ mag: 0, reserve: 1 }));
+  assert.equal(cue.textContent, 'Press R to reload');
+
+  ui.update(gunView({ mag: 0, reserve: 24, reloading: 0.5 }));
+  assert.equal(cue.visible, false, 'no cue while the reload is already running');
+  assert.equal(ammo.has('tb-reloading'), true);
+  assert.equal(ammo.find('tb-ammo-ring').style.props['--p'], '0.50');
+  assert.equal(ammo.find('tb-ammo-label').textContent, 'RELOADING');
+  ui.update(gunView({ mag: 12, reserve: 12, reloading: 0 }));
+  assert.equal(ammo.has('tb-reloading'), false);
+  assert.equal(ammo.find('tb-ammo-label').textContent, 'AMMO');
+  assert.equal(cue.visible, false);
+
+  ui.update(gunView({ mag: 0, reserve: 0 }));
+  assert.equal(cue.visible, true);
+  assert.equal(cue.textContent, 'No ammo');
+  assert.equal(cue.getAttribute('data-kind'), 'empty');
+  ui.update(gunView({ mag: 0, reserve: 0, touch: true }));
+  assert.equal(cue.textContent, 'No ammo');
+  ui.update(gunView({ mag: 3, reserve: 0 }));
+  assert.equal(cue.visible, false, 'rounds in the magazine: no cue');
+  ui.dispose();
+});
+
+await test('HUD: the crosshair gap follows spread, tightens when aiming, tints on target; hit markers show and clear', async () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  ui.showHUD();
+  const cross = doc.root.find('tb-cross');
+  assert.equal(cross.findAll('tb-tick').length, 4);
+  const gapFor = (over) => { ui.update(gunView(over)); return px(cross.style.props['--gap']); };
+  const tight = gapFor({ spread: WEAPON.SPREAD_AIM });
+  const hip = gapFor({ spread: WEAPON.SPREAD_HIP });
+  const running = gapFor({ spread: WEAPON.SPREAD_HIP + WEAPON.SPREAD_MOVE });
+  assert.ok(tight < hip && hip < running, `the gap grows with spread (${tight}, ${hip}, ${running})`);
+  assert.ok(gapFor({ spread: 5 }) <= 44, 'clamped at the top');
+  assert.ok(gapFor({ spread: 0 }) >= 2, 'and at the bottom');
+  assert.equal(cross.has('tb-aiming'), false);
+  const aimed = gapFor({ spread: WEAPON.SPREAD_HIP, aiming: true });
+  assert.ok(aimed < hip, `aiming tightens it (${aimed} < ${hip})`);
+  assert.equal(cross.has('tb-aiming'), true);
+  assert.equal(cross.has('tb-on-target'), false);
+  ui.update(gunView({ onTarget: true }));
+  assert.equal(cross.has('tb-on-target'), true);
+  ui.update(gunView());
+  assert.equal(cross.has('tb-on-target'), false);
+
+  assert.equal(typeof ui.hitmarker, 'function');
+  const mark = cross.find('tb-hitmark');
+  for (const kind of ['hit', 'weak', 'kill']) {
+    ui.hitmarker(kind);
+    assert.equal(mark.has('tb-go'), true, kind);
+    assert.equal(mark.getAttribute('data-kind'), kind);
+    await sleep(420);
+    assert.equal(mark.has('tb-go'), false, `${kind} clears itself`);
+  }
+  ui.hitmarker('hit');
+  ui.hitmarker('kill'); // a kill straight after a hit replaces it and still clears
+  assert.equal(mark.getAttribute('data-kind'), 'kill');
+  await sleep(200);
+  assert.equal(mark.has('tb-go'), true, 'the earlier timer does not cut the kill marker short');
+  await sleep(250);
+  assert.equal(mark.has('tb-go'), false);
+  ui.hitmarker('nonsense');
+  ui.hitmarker('toString');
+  ui.hitmarker();
+  assert.equal(mark.has('tb-go'), false, 'unknown kinds are ignored');
+  ui.dispose();
+  ui.hitmarker('hit'); // safe after dispose
+});
+
+await test('HUD: sentries, kills, stashed beside carried, difficulty badge', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  ui.showHUD();
+  const hud = doc.root.find('tb-hud');
+  ui.update(gunView());
+  assert.equal(hud.find('tb-foes').visible, true);
+  assert.equal(hud.find('tb-foes-alive').textContent, '6');
+  assert.equal(hud.find('tb-foes-kills').textContent, '2');
+  assert.match(hud.find('tb-foes').textContent, /SENTRIES/);
+  assert.match(hud.find('tb-foes').textContent, /KILLS/);
+  assert.equal(hud.find('tb-badge').visible, true);
+  assert.equal(hud.find('tb-badge').textContent, 'Normal');
+  assert.equal(hud.find('tb-value').textContent, '1,300');
+  assert.equal(hud.find('tb-stash').visible, true);
+  assert.equal(hud.find('tb-stash-value').textContent, '1,200');
+  const loot = hud.find('tb-loot').textContent;
+  assert.match(loot, /CARRIED/);
+  assert.match(loot, /at risk/i);
+  assert.match(loot, /STASHED/);
+  assert.match(loot, /safe/i);
+  ui.update(gunView({ stashed: { count: 4, value: 2500 }, sentries: 0, kills: 11, difficultyLabel: 'Nightmare' }));
+  assert.equal(hud.find('tb-stash-value').textContent, '2,500', 'loot.stashed can be passed as it is');
+  assert.deepEqual([hud.find('tb-foes-alive').textContent, hud.find('tb-foes-kills').textContent], ['0', '11']);
+  assert.equal(hud.find('tb-badge').textContent, 'Nightmare');
+  ui.dispose();
+});
+
+await test('HUD: the compass strip shows one reused element per marker, placed by bearing and faded by distance', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  ui.showHUD();
+  const strip = doc.root.find('tb-strip');
+  const live = () => strip.findAll('tb-mark').filter((m) => m.visible);
+  ui.update(gunView());
+  assert.equal(strip.visible, false, 'hidden when there are no markers');
+  assert.ok(doc.root.find('tb-compass').visible, 'the boat compass stays');
+
+  const three = [
+    { bearing: 0, distance: 10, kind: 'crate', tier: 2 },
+    { bearing: 0.8, distance: 60, kind: 'ammo' },
+    { bearing: -0.8, distance: 400, kind: 'med' }
+  ];
+  ui.update(gunView({ markers: three, bearing: 0.4 }));
+  assert.equal(strip.visible, true);
+  const first = live();
+  assert.equal(first.length, 3);
+  assert.deepEqual(first.map((m) => m.getAttribute('data-kind')), ['crate2', 'ammo', 'med']);
+  const xs = first.map((m) => Number(m.style.props['--x']));
+  assert.equal(xs[0], 50, 'dead ahead is the middle');
+  assert.ok(xs[1] > 50 && xs[1] < 100 && xs[2] < 50 && xs[2] > 0, `right is right, left is left (${xs})`);
+  assert.equal(xs[1] - 50, 50 - xs[2], 'symmetric');
+  const os = first.map((m) => Number(m.style.props['--o']));
+  assert.ok(os[0] > os[1] && os[1] > os[2] && os[2] > 0, `nearer is brighter and far ones never vanish (${os})`);
+  const boat = strip.find('tb-strip-boat');
+  assert.ok(Number(boat.style.props['--x']) > 50, 'the boat is on the strip at its bearing');
+
+  // tiers, behind-the-player clamping, unknown kinds
+  ui.update(gunView({ markers: [
+    { bearing: Math.PI, distance: 20, kind: 'crate', tier: 3 },
+    { bearing: -Math.PI + 0.1, distance: 20, kind: 'crate', tier: 1 },
+    { bearing: 0.2 + Math.PI * 2, distance: 20, kind: 'mystery' }
+  ] }));
+  const second = live();
+  assert.deepEqual(second, first, 'the same three elements are reused');
+  assert.deepEqual(second.map((m) => m.getAttribute('data-kind')), ['crate3', 'crate1', 'other']);
+  assert.deepEqual(second.map((m) => m.has('tb-edge')), [true, true, false], 'markers behind you pin to the ends');
+  assert.deepEqual([second[0].style.props['--x'], second[1].style.props['--x']], ['100', '0']);
+  assert.ok(Number(second[2].style.props['--x']) > 50 && Number(second[2].style.props['--x']) < 60, 'bearings wrap');
+
+  const five = [...three, { bearing: 1.2, distance: 30, kind: 'crate', tier: 1 }, { bearing: -1.2, distance: 30, kind: 'ammo' }];
+  ui.update(gunView({ markers: five }));
+  const third = live();
+  assert.equal(third.length, 5);
+  assert.deepEqual(third.slice(0, 3), first);
+  ui.update(gunView({ markers: five.slice(0, 2) }));
+  assert.equal(live().length, 2);
+  assert.equal(strip.findAll('tb-mark').length, 5, 'spare elements are kept, hidden');
+  ui.update(gunView({ markers: five }));
+  assert.deepEqual(live(), third, 'and reused when markers come back');
+  assert.equal(strip.findAll('tb-mark').length, 5);
+
+  let before = writes;
+  ui.update(gunView({ markers: five.map((m) => ({ ...m })) }));
+  assert.equal(writes - before, 0, 'equal markers in fresh objects write nothing');
+  ui.update(gunView({ markers: five.map((m) => ({ ...m, bearing: m.bearing + 0.0005, distance: m.distance + 0.2 })) }));
+  assert.equal(writes - before, 0, 'sub-step movement writes nothing');
+
+  ui.update(gunView({ markers: [] }));
+  assert.equal(strip.visible, false);
+  assert.equal(live().length, 0);
+  ui.dispose();
+});
+
+await test('update: an identical version 3 view performs zero DOM writes; one changed value is one write', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  ui.showHUD();
+  const view = () => gunView({
+    mag: 0, reserve: 18, onTarget: true, aiming: true, spread: 0.01,
+    markers: [{ bearing: 0.3, distance: 40, kind: 'crate', tier: 3 }, { bearing: -1, distance: 90, kind: 'ammo' }]
+  });
+  ui.update(view());
+  let before = writes;
+  ui.update(view());
+  assert.equal(writes - before, 0);
+  for (let i = 0; i < 100; i++) ui.update(view());
+  assert.equal(writes - before, 0);
+  ui.update({ ...view(), kills: 3 });
+  assert.equal(writes - before, 1, 'one changed value is one write');
+  before = writes;
+  ui.update({ ...view(), kills: 3, mag: 0, reserve: 17 });
+  assert.equal(writes - before, 1);
+  ui.dispose();
+});
+
+await test('result: shows the score breakdown, the difficulty, and what happened to unstashed loot', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const result = doc.root.find('tb-result');
+  const brk = result.find('tb-break');
+  const vals = () => brk.findAll('tb-break-val').map((n) => n.textContent);
+  const note = () => result.find('tb-result-note').textContent;
+  const base = { count: 5, totalCount: 16, seconds: 200, best: 2175, isBest: false, onRestart() {} };
+
+  ui.showResult({ ...base, outcome: 'extracted', value: 0, stashed: 1300, kills: 3, difficultyLabel: 'Normal', scoreMult: 1.5, score: 2175, isBest: true });
+  assert.equal(brk.visible, true);
+  assert.deepEqual(vals(), ['1,300', '+150', '\u00d71.5', '2,175'], 'loot banked, kills, multiplier, final score');
+  assert.match(brk.textContent, /LOOT BANKED/);
+  assert.match(brk.textContent, /KILLS/);
+  assert.match(brk.textContent, /3/);
+  assert.match(brk.textContent, /MULTIPLIER/);
+  assert.match(brk.textContent, /FINAL SCORE/);
+  assert.equal(result.find('tb-banked').textContent, '2,175', 'the headline number is the final score');
+  assert.equal(result.find('tb-result-diff').visible, true);
+  assert.match(result.find('tb-result-diff').textContent, /Normal/);
+  assert.equal(result.find('tb-result-head').textContent, 'EXTRACTED');
+  assert.doesNotMatch(note(), /lost/i);
+  assert.match(note(), /5 of 16/);
+  assert.equal(result.find('tb-newbest').visible, true);
+
+  // caught while carrying, with half the stash kept
+  ui.showResult({ ...base, outcome: 'caught', value: 400, stashed: 1000, kills: 2, difficultyLabel: 'Normal', scoreMult: 1.5, score: 900 });
+  assert.deepEqual(vals(), ['500', '+100', '\u00d71.5', '900']);
+  assert.match(note(), /lost/i, 'says plainly that carried loot was lost');
+  assert.match(note(), /400/);
+  assert.match(note(), /never stashed/);
+  assert.match(note(), /500 of the 1,000/);
+  assert.equal(result.find('tb-result-head').textContent, 'CAUGHT');
+
+  // the boat left: on the hardest level the stash counts for nothing
+  ui.showResult({ ...base, outcome: 'left', value: 0, stashed: 1000, kills: 2, difficultyLabel: 'Nightmare', scoreMult: 4, score: 400 });
+  assert.deepEqual(vals(), ['0', '+100', '\u00d74', '400']);
+  assert.match(note(), /1,000 stashed on it does not count/);
+  assert.match(result.find('tb-result-diff').textContent, /Nightmare/);
+
+  // drowned with everything kept, nothing carried
+  ui.showResult({ ...base, outcome: 'drowned', value: 0, stashed: 600, kills: 0, scoreMult: 1, score: 600 });
+  assert.match(note(), /600 stashed on the boat still counts/);
+  assert.doesNotMatch(note(), /lost/i);
+  ui.showResult({ ...base, outcome: 'drowned', value: 0, stashed: 0, kills: 0, scoreMult: 1, score: 0 });
+  assert.match(note(), /Nothing stashed/);
+
+  // no score given: it is worked out; `banked` and loot.stashed objects are accepted
+  ui.showResult({ ...base, outcome: 'extracted', value: 0, stashed: { count: 3, value: 800 }, kills: 1, scoreMult: 2.5 });
+  assert.deepEqual(vals(), ['800', '+50', '\u00d72.5', '2,125']);
+  assert.equal(result.find('tb-banked').textContent, '2,125');
+  assert.equal(result.find('tb-result-diff').visible, false, 'no label, no badge');
+  ui.showResult({ ...base, outcome: 'caught', value: 0, stashed: 800, banked: 200, kills: 0, scoreMult: 2 });
+  assert.deepEqual(vals(), ['200', '+0', '\u00d72', '400']);
+
+  // version 2 callers: no breakdown, same numbers as before
+  ui.showResult({ ...base, outcome: 'extracted', value: 1300 });
+  assert.equal(brk.visible, false);
+  assert.equal(result.find('tb-banked').textContent, '1,300');
+  ui.dispose();
+});
+
 // ================= audio =================
 const ANIMAL_NAMES = ['gulls', 'flutter', 'hooves', 'scuttle', 'splashSmall'];
+const GUN_NAMES = ['shot', 'dry', 'reloadStart', 'reloadDone', 'hit', 'hitWeak', 'destroy', 'respawn', 'ammo', 'heal', 'stash', 'bolt'];
 const NAMES = ['step', 'stepWater', 'jump', 'land', 'hurt', 'splash', 'open', 'pickup1', 'pickup2', 'pickup3', 'lost',
-  'suspicious', 'spotted', 'zap', 'shorted', 'emp', 'extractStart', 'extractDone', 'win', 'lose', 'ui', 'tick', ...ANIMAL_NAMES];
+  'suspicious', 'spotted', 'zap', 'shorted', 'emp', 'extractStart', 'extractDone', 'win', 'lose', 'ui', 'tick', ...ANIMAL_NAMES, ...GUN_NAMES];
 
 class FakeParam {
   constructor(v = 0) { this.value = v; this.target = v; this.calls = []; }
@@ -984,6 +1720,106 @@ await test('audio: ambient beds follow tide, alert and swimming, and go silent w
     const param = name === 'muffle' ? n[name].frequency : n[name].gain;
     assert.ok(param.calls.every((c) => c[0] === 'target'), `${name} only ever changes smoothly`);
   }
+  audio.dispose();
+});
+
+await test('audio: setVolume sets the master gain and works with mute', () => {
+  const audio = createAudio();
+  assert.equal(typeof audio.setVolume, 'function');
+  audio.setVolume(0.5); // before unlock: remembered, nothing created
+  assert.equal(audio.nodes, null);
+  audio.unlock();
+  const { master } = audio.nodes;
+  assert.equal(master.gain.value, 0.5, 'a volume chosen before unlock is honoured');
+  audio.setVolume(0.25);
+  assert.equal(master.gain.target, 0.25);
+  assert.equal(master.gain.calls.at(-1)[0], 'target', 'volume changes are smooth, so dragging the slider does not click');
+  audio.setVolume(7);
+  assert.equal(master.gain.target, 1, 'clamped to 1');
+  audio.setVolume(-3);
+  assert.equal(master.gain.target, 0, 'clamped to 0');
+  audio.setVolume(0.6);
+  audio.setVolume(NaN);
+  audio.setVolume('loud');
+  assert.equal(master.gain.target, 0.6, 'nonsense is ignored');
+  assert.equal(audio.volume, 0.6);
+
+  audio.setMuted(true);
+  assert.equal(master.gain.target, 0);
+  audio.setVolume(0.9);
+  assert.equal(master.gain.target, 0, 'muted stays silent whatever the volume');
+  audio.setMuted(false);
+  assert.equal(master.gain.target, 0.9, 'unmuting returns to the set volume');
+  audio.dispose();
+  audio.setVolume(0.3); // safe after dispose
+
+  const fresh = createAudio();
+  fresh.unlock();
+  const open = fresh.nodes.master.gain.value;
+  fresh.setVolume(SETTINGS.volume.default);
+  assert.equal(fresh.nodes.master.gain.target, open, 'the default volume setting is the level the game always had');
+  fresh.dispose();
+
+  const quiet = createAudio();
+  quiet.setMuted(true);
+  quiet.setVolume(0.7);
+  quiet.unlock();
+  assert.equal(quiet.nodes.master.gain.value, 0);
+  quiet.setMuted(false);
+  assert.equal(quiet.nodes.master.gain.target, 0.7);
+  quiet.dispose();
+});
+
+await test('audio: gun sounds do nothing before unlock, and shot is rate-limited to the fire rate', () => {
+  const instances = FakeAudioContext.instances.length;
+  const audio = createAudio();
+  for (const name of GUN_NAMES) audio.play(name);
+  assert.equal(FakeAudioContext.instances.length, instances, 'no context before unlock');
+  assert.equal(audio.nodes, null);
+  audio.unlock();
+  const ctx = FakeAudioContext.instances.at(-1);
+  const endVoices = () => { for (const node of ctx.created) if (node.onended) { const f = node.onended; node.onended = null; f(); } };
+  ctx.currentTime = 30;
+  let from = ctx.created.length;
+  audio.play('shot');
+  const one = ctx.created.length - from;
+  assert.ok(one >= 3, 'a shot plays');
+  for (let i = 0; i < 30; i++) audio.play('shot');
+  assert.equal(ctx.created.length - from, one, 'shots in the same instant do not stack');
+  ctx.currentTime += WEAPON.FIRE_INTERVAL * 0.4;
+  audio.play('shot');
+  assert.equal(ctx.created.length - from, one, 'nor faster than the gun can fire');
+
+  // a held trigger: one sound per real shot, even when frame times wobble
+  let played = 0;
+  for (let i = 0; i < 40; i++) {
+    endVoices();
+    ctx.currentTime += WEAPON.FIRE_INTERVAL * (i % 2 ? 0.92 : 1.08);
+    from = ctx.created.length;
+    audio.play('shot');
+    if (ctx.created.length > from) played++;
+  }
+  assert.equal(played, 40, 'every shot at the fire rate is heard');
+
+  // the limit is per sound: a hit, a reload or a kill in the same instant still plays
+  endVoices();
+  for (const name of GUN_NAMES.filter((x) => x !== 'shot')) {
+    endVoices(); // so the voice cap is not what decides
+    from = ctx.created.length;
+    audio.play(name);
+    assert.ok(ctx.created.length > from, `${name} plays alongside a shot`);
+  }
+  const tail = (name) => {
+    endVoices();
+    ctx.currentTime += 5;
+    from = ctx.created.length;
+    audio.play(name);
+    return Math.max(...ctx.created.slice(from).filter((x) => x.kind !== 'gain' && x.kind !== 'filter').map((s) => s.stopAt)) - ctx.currentTime;
+  };
+  assert.ok(tail('shot') < 0.4, 'the report is tight');
+  assert.ok(tail('hit') < tail('hitWeak'), 'an eye hit rings longer than a body hit');
+  assert.ok(tail('dry') < 0.15, 'the empty click is tiny');
+  assert.ok(tail('respawn') > 0.8, 'the arrival whine is long and distant');
   audio.dispose();
 });
 

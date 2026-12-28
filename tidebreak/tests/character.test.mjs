@@ -1,7 +1,7 @@
 // Character tests. Run from the tidebreak folder: node tests/character.test.mjs
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CFG, LOOKS, DEFAULT_LOOK, normaliseLook } from '../src/config.js';
+import { CFG, PALETTE, LOOKS, DEFAULT_LOOK, normaliseLook } from '../src/config.js';
 import { createCharacter, strideLength } from '../src/character.js';
 
 const P = CFG.PLAYER;
@@ -591,6 +591,255 @@ test('dispose frees everything and leaves nothing behind', () => {
   assert.equal(ch.group.children.length, 0, 'nothing left in the group');
   ch.dispose(); ch.update(DT, {}); ch.setLook({ body: 'male' }); ch.setCarry(1);
   assert.equal(ch.group.children.length, 0, 'and nothing comes back');
+});
+
+// ---------- the pistol ----------
+const V3 = () => new THREE.Vector3();
+/** Where the gun is and where it points, in the character's own space (it stands at the origin, facing -Z). */
+function gunState(ch) {
+  ch.group.updateMatrixWorld(true);
+  const dir = V3().set(0, 0, -1).transformDirection(ch.muzzle.matrixWorld);
+  return {
+    muzzle: ch.muzzle.getWorldPosition(V3()), dir, pitch: Math.asin(dir.y), yaw: Math.atan2(-dir.x, -dir.z),
+    right: ch.joints.armR.wrist.getWorldPosition(V3()), left: ch.joints.armL.wrist.getWorldPosition(V3()),
+    head: ch.joints.head.getWorldPosition(V3())
+  };
+}
+const hasColour = (mesh, hexColour) => {
+  const c = new THREE.Color(hexColour), col = mesh.geometry.attributes.color;
+  for (let i = 0; i < col.count; i += 1) if (Math.abs(col.getX(i) - c.r) + Math.abs(col.getY(i) - c.g) + Math.abs(col.getZ(i) - c.b) < 1e-4) return true;
+  return false;
+};
+
+test('the pistol exists on every look, holstered at idle, inside the budget when drawn', () => {
+  let n = 0;
+  for (const body of ids('body')) for (const outfit of ids('outfit')) {
+    const ch = createCharacter({ body, outfit, hair: ids('hair')[n % 9] });
+    const label = `${body}/${outfit}`;
+    const gun = ch.group.getObjectByName('gun');
+    assert.ok(gun && gun.isMesh, `${label}: there is a pistol`);
+    assert.ok(hasColour(gun, PALETTE.sentryDark) && hasColour(gun, PALETTE.sentryEye), `${label}: in the sentry metal with a glowing accent`);
+    const s = size(bounds(ch, (name) => name === 'gun'));
+    assert.ok(Math.max(s.x, s.y, s.z) > 0.14 && Math.max(s.x, s.y, s.z) < 0.24, `${label}: compact, ${Math.max(s.x, s.y, s.z)} long`);
+    assert.equal(ch.muzzle.parent, gun, 'the muzzle rides on the gun');
+
+    run(ch, 120, {});
+    assert.equal(ch.gunDrawn, false, `${label}: holstered in the preview idle`);
+    assert.equal(ch.aimWeight, 0);
+    assert.equal(gun.parent, ch.joints.legR.hip, 'on the right thigh');
+    const idle = gunState(ch);
+    assert.ok(idle.dir.y < -0.95, `${label}: barrel down in the holster`);
+    assert.ok(idle.muzzle.x > 0.08 && idle.muzzle.y > 0.5 && idle.muzzle.y < 0.85, `${label}: beside the right thigh: ${idle.muzzle.toArray()}`);
+    // A hanging hand does not pass through the holstered gun.
+    const hand = bounds(ch, (name) => name === 'handR'), g = bounds(ch, (name) => name === 'gun');
+    assert.ok(!hand.intersectsBox(g) || g.min.z > hand.getCenter(V3()).z, `${label}: the hand hangs clear of the holster`);
+
+    ch.setCarry(1);
+    run(ch, 40, { aim: 1 });
+    assert.equal(ch.gunDrawn, true);
+    assert.equal(gun.parent, ch.joints.armR.wrist, 'in the right hand');
+    const st = stats(ch);
+    assert.ok(st.calls <= MAX_MESHES && st.tris <= MAX_TRIS, `${label}: ${st.calls} draw calls, ${st.tris} triangles with the gun up`);
+    assertFinite(ch, label);
+    ch.dispose();
+    n += 1;
+  }
+  assert.equal(n, 12);
+});
+
+test('aim: the gun comes up in front, two-handed standing and one-handed on the move, and goes back after a while', () => {
+  for (const body of ids('body')) {
+    const ch = createCharacter({ body });
+    run(ch, 40, { aim: 1 });
+    near(ch.aimWeight, 1, 0.01, 'the gun is fully up');
+    const still = gunState(ch);
+    near(still.pitch, 0, 0.01, `${body}: level`);
+    near(still.yaw, 0, 0.01, `${body}: straight ahead`);
+    assert.ok(still.muzzle.z < -0.55 && still.muzzle.y > still.head.y - 0.2 && still.muzzle.y < still.head.y + 0.1, `${body}: held out in front at about chin height: ${still.muzzle.toArray()}`);
+    assert.ok(still.right.distanceTo(still.left) < 0.13, `${body}: two hands on the gun when standing: ${still.right.distanceTo(still.left)}`);
+    assert.ok(Math.abs(still.muzzle.x) < 0.12, 'on the centre line');
+    assert.ok(ch.joints.armR.elbow.rotation.x < 1.0, `arms nearly straight: ${ch.joints.armR.elbow.rotation.x}`);
+
+    // On the move the left arm goes back to the stride and the gun stays dead level through it.
+    let worstPitch = 0, worstYaw = 0, apart = 9;
+    run(ch, 40, { aim: 1, speed: 3.3 });
+    run(ch, 180, { aim: 1, speed: 3.3 }, () => {
+      const s = gunState(ch);
+      worstPitch = Math.max(worstPitch, Math.abs(s.pitch)); worstYaw = Math.max(worstYaw, Math.abs(s.yaw));
+      apart = Math.min(apart, s.right.distanceTo(s.left));
+    });
+    assert.ok(worstPitch < 0.01 && worstYaw < 0.01, `${body}: the barrel does not swing with the stride: ${worstPitch}, ${worstYaw}`);
+    assert.ok(apart > 0.3, `${body}: one-handed while moving: ${apart}`);
+    const moving = gunState(ch);
+    assert.ok(moving.muzzle.x > 0.1, 'held out from the right shoulder');
+
+    // Crouched and in the air the aim still holds.
+    run(ch, 40, { aim: 1, crouch: true });
+    near(gunState(ch).pitch, 0, 0.01, `${body}: level in a crouch`);
+    assert.ok(gunState(ch).muzzle.y < still.muzzle.y - 0.25, 'and lower');
+    run(ch, 20, { aim: 1, grounded: false, vy: 3 });
+    near(gunState(ch).pitch, 0, 0.02, `${body}: level in a jump`);
+
+    // Lowered: still in the hand for a few seconds, then back in the holster.
+    run(ch, 120, {});
+    assert.equal(ch.gunDrawn, true, 'still in the hand two seconds later');
+    assert.ok(ch.aimWeight < 0.01 && gunState(ch).dir.y < -0.7, 'hanging at the side');
+    run(ch, 150, {});
+    assert.equal(ch.gunDrawn, false, 'and holstered by four and a half');
+    // Swimming and death drop the pose even if aim is still asked for.
+    run(ch, 60, { aim: 1, swim: true, speed: 3, grounded: false });
+    assert.ok(gunState(ch).muzzle.y < 1.0 || Math.abs(gunState(ch).pitch) > 0.3, 'no aim stance in the water');
+    ch.dispose();
+  }
+});
+
+test('aimPitch and aimYaw point the muzzle where the camera looks', () => {
+  const ch = createCharacter({ body: 'male', outfit: 'tactical' });
+  for (const pitch of [-1.0, -0.6, -0.25, 0, 0.25, 0.5]) {
+    run(ch, 40, { aim: 1, aimPitch: pitch });
+    const s = gunState(ch);
+    near(s.pitch, pitch, 0.01, `pitch ${pitch}`);
+    near(s.yaw, 0, 0.01, `no yaw at pitch ${pitch}`);
+    if (pitch > 0) assert.ok(s.muzzle.y > s.right.y, 'looking up raises the muzzle above the hand');
+    if (pitch < 0) assert.ok(s.muzzle.y < s.right.y + 0.06, 'looking down lowers it');
+  }
+  for (const yaw of [-0.7, 0.4]) {
+    run(ch, 40, { aim: 1, aimYaw: yaw, aimPitch: 0.2, speed: 2 });
+    const s = gunState(ch);
+    near(s.yaw, yaw, 0.01, `yaw ${yaw}`);
+    near(s.pitch, 0.2, 0.01, `pitch with yaw ${yaw}`);
+    assert.ok(Math.sign(ch.joints.chest.rotation.y) === Math.sign(yaw), 'the chest turns with it');
+  }
+  // Out-of-range and bad values are clamped, not followed.
+  run(ch, 30, { aim: 1, aimPitch: 9, aimYaw: NaN });
+  assert.ok(gunState(ch).pitch <= 1.31);
+  assertFinite(ch, 'bad aim');
+  // The head looks along the aim too.
+  run(ch, 40, { aim: 1, aimPitch: 0.5 });
+  ch.group.updateMatrixWorld(true);
+  const look = V3().set(0, 0, -1).transformDirection(ch.joints.head.matrixWorld);
+  assert.ok(look.y > 0.2, `the head tips up with the aim: ${look.y}`);
+  ch.dispose();
+});
+
+test('fire kicks the muzzle up and the hand back, then settles', () => {
+  const ch = createCharacter();
+  run(ch, 40, { aim: 1 });
+  const rest = gunState(ch);
+  run(ch, 1, { aim: 1, fire: 1 });
+  const kicked = gunState(ch);
+  assert.ok(kicked.pitch > 0.15 && kicked.pitch < 0.4, `muzzle flip: ${kicked.pitch}`);
+  assert.ok(kicked.right.z > rest.right.z + 0.025, `the hand is driven back: ${kicked.right.z - rest.right.z}`);
+  let last = kicked.pitch;
+  run(ch, 12, { aim: 1 }, () => { const p = gunState(ch).pitch; assert.ok(p <= last + 1e-9, 'it only settles'); last = p; });
+  run(ch, 30, { aim: 1 });
+  const after = gunState(ch);
+  near(after.pitch, 0, 0.005, 'back on aim');
+  near(after.right.z, rest.right.z, 0.005, 'hand back out');
+  // From the hip: a shot alone brings the gun into the hand.
+  const hip = createCharacter();
+  run(hip, 30, {});
+  assert.equal(hip.gunDrawn, false);
+  run(hip, 1, { fire: 1 });
+  assert.equal(hip.gunDrawn, true, 'drawn by the shot');
+  ch.dispose(); hip.dispose();
+});
+
+test('reload lowers the gun, takes the left hand to it, to the belt and back, then raises it again', () => {
+  for (const aim of [1, 0]) {
+    const ch = createCharacter({ body: 'male' });
+    run(ch, 40, { aim });
+    const before = gunState(ch);
+    const at = (r) => { run(ch, 10, { aim, reload: r }); return gunState(ch); };
+    const start = at(0.22), belt = at(0.5), back = at(0.78);
+    if (aim) assert.ok(start.muzzle.z > before.muzzle.z + 0.15 && start.right.y < before.right.y - 0.1, 'the gun comes down and in from the aim');
+    assert.ok(start.pitch > 0.3 && start.yaw > 0.2, `tilted up and inwards to get at the cell: ${start.pitch}, ${start.yaw}`);
+    assert.ok(start.left.distanceTo(start.right) < 0.2, `the left hand comes to the gun: ${start.left.distanceTo(start.right)}`);
+    assert.ok(belt.left.y < start.left.y - 0.05 && belt.left.x < -0.05, `then down to the belt for a fresh cell: ${belt.left.toArray()}`);
+    assert.ok(belt.left.distanceTo(belt.right) > start.left.distanceTo(start.right) + 0.08);
+    assert.ok(back.left.distanceTo(back.right) < 0.16, `and back to the gun: ${back.left.distanceTo(back.right)}`);
+    near(belt.right.distanceTo(start.right), 0, 0.03, 'the gun hand holds still meanwhile');
+    run(ch, 6, { aim, reload: 0.97 });
+    run(ch, 40, { aim });
+    const after = gunState(ch);
+    near(after.pitch, before.pitch, aim ? 0.01 : 0.25, 'the gun is back where it was');
+    near(after.right.distanceTo(before.right), 0, aim ? 0.01 : 0.06, 'and so is the hand');
+    assert.equal(ch.gunDrawn, true);
+    ch.dispose();
+  }
+});
+
+test('gun poses mixed with everything else stay finite and smooth over 2,400 frames', () => {
+  const ch = createCharacter({ outfit: 'drifter', hair: 'long' });
+  let seed = 4242, pose = {}, worst = 0;
+  const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  const tracked = [ch.joints.armL.elbow, ch.joints.armR.elbow, ch.joints.chest, ch.joints.spine, ch.joints.head];
+  const prev = new Map();
+  for (let i = 0; i < 2400; i += 1) {
+    if (i % 40 === 0) {
+      const air = rnd() < 0.2;
+      pose = { speed: rnd() * 9, grounded: !air, vy: air ? (rnd() - 0.5) * 14 : 0, crouch: rnd() < 0.25, swim: !air && rnd() < 0.1, dead: rnd() < 0.04,
+        aim: rnd() < 0.7 ? 1 : 0, aimPitch: (rnd() - 0.6) * 2, aimYaw: (rnd() - 0.5) * 1.5, reload: rnd() < 0.3 ? rnd() : 0, turn: (rnd() - 0.5) * 8, carry: rnd() };
+      if (i % 400 === 0) ch.setLook({ body: ids('body')[(i / 400) % 2], outfit: ids('outfit')[(i / 400) % 6] });
+    }
+    const q = { ...pose, fire: rnd() < 0.08 ? 1 : 0 };
+    if (q.reload) q.reload = Math.min(1, q.reload + (i % 40) / 90);
+    ch.update(DT, q);
+    frames += 1;
+    assertFinite(ch, `gun frame ${i}`);
+    const s = gunState(ch);
+    assert.ok([s.muzzle.x, s.muzzle.y, s.muzzle.z, s.pitch, s.yaw].every(Number.isFinite), 'the muzzle is somewhere');
+    assert.ok(s.muzzle.distanceTo(s.right) < 0.4, 'and the gun is in the hand or the holster, never left behind');
+    for (const j of tracked) {
+      if (prev.has(j)) worst = Math.max(worst, Math.abs(j.rotation.x - prev.get(j)) / DT);
+      prev.set(j, j.rotation.x);
+    }
+    assert.ok(ch.joints.armR.elbow.rotation.x > -0.01 && ch.joints.armL.elbow.rotation.x > -0.01, 'elbows never bend backwards');
+  }
+  assert.ok(worst < 90, `nothing teleports: ${worst.toFixed(1)} rad/s`);
+  const total = countObjects(ch);
+  ch.setLook({ outfit: 'diver' }); ch.setLook({ outfit: 'drifter' });
+  assert.equal(countObjects(ch), total, 'a new look keeps one gun and one muzzle');
+  ch.dispose();
+});
+
+test('every hair style has a clean hairline: no skin shows through the hair above it', () => {
+  const rc = new THREE.Raycaster(), origin = V3(), dir = V3();
+  for (const body of ids('body')) for (const hair of ids('hair')) {
+    if (hair === 'bald') continue;
+    for (const skinId of ['porcelain', 'ebony']) {
+      const ch = createCharacter({ body, hair, skin: skinId, hairColor: skinId === 'porcelain' ? 'black' : 'blonde' });
+      ch.group.updateMatrixWorld(true);
+      const head = ch.group.getObjectByName('head'), col = head.geometry.attributes.color;
+      const skin = new THREE.Color(LOOKS.skin.find((o) => o.id === skinId).color);
+      head.geometry.computeBoundingBox();
+      const box = head.geometry.boundingBox.clone().applyMatrix4(head.matrixWorld);
+      const scale = ch.height / 1.8;
+      const centre = ch.joints.head.getWorldPosition(V3());
+      centre.y += 0.122 * 0.88 * scale;                     // the middle of the skull
+      const seen = (el, az) => {
+        dir.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el));
+        origin.copy(centre).addScaledVector(dir, 0.6);
+        rc.set(origin, dir.clone().negate());
+        const hit = rc.intersectObject(head, false)[0];
+        if (!hit) return 'none';
+        const i = hit.face.a;
+        return Math.abs(col.getX(i) - skin.r) + Math.abs(col.getY(i) - skin.g) + Math.abs(col.getZ(i) - skin.b) < 1e-3 ? 'skin' : 'other';
+      };
+      const label = `${body}/${hair}/${skinId}`;
+      assert.ok(box.max.y > centre.y, label);
+      // Front, sides and back of the upper head: from the hairline up there is only hair.
+      for (let el = 0.56; el < 1.5; el += 0.04) for (let az = -Math.PI; az < Math.PI; az += 0.05) {
+        assert.notEqual(seen(el, az), 'skin', `${label}: skin shows through the hair at elevation ${el.toFixed(2)}, azimuth ${az.toFixed(2)}`);
+      }
+      // And below it there is a forehead: one clean edge, in a believable place.
+      assert.equal(seen(0.2, 0), 'skin', `${label}: the forehead is bare above the brows`);
+      let edges = 0, last = 'skin';
+      for (let el = 0.2; el < 1.5; el += 0.01) { const s = seen(el, 0) === 'skin' ? 'skin' : 'hair'; if (s !== last) edges += 1; last = s; }
+      assert.equal(edges, 1, `${label}: one hairline on the centre line, not patches`);
+      ch.dispose();
+    }
+  }
 });
 
 assert.ok(frames >= 2000, 'stepped at least 2,000 frames');

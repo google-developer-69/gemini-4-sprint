@@ -1,8 +1,9 @@
-// Loot crates, the hold-to-open interaction and the extraction point at the boat.
-// Runs headless (no DOM). Everything repeated is instanced: about 14 draw calls in total.
+// Loot crates, the hold-to-open interaction, ammo and medkit pickups, sentry drops, stash trips
+// and the extraction point at the boat.
+// Runs headless (no DOM). Everything repeated is instanced: 20 draw calls in total, no lights.
 import * as THREE from 'three';
-import { CFG, PALETTE } from './config.js';
-import { mulberry32, clamp, smoothstep, dist2 } from './util.js';
+import { CFG, PALETTE, difficultyById } from './config.js';
+import { mulberry32, clamp, smoothstep, dist2, resolveCircles } from './util.js';
 
 // Visual tuning per tier (gameplay numbers live in CFG.LOOT.TIERS).
 const LOOK = {
@@ -18,6 +19,24 @@ const PARTICLES = 160;
 const BEACON_HEIGHT = 120;
 const BOAT_GAP = 1.9;         // metres between the zone edge and the boat's centre line
 const DONE_EPS = 1e-9;        // lets a hold of exactly N frames complete despite rounding
+
+// Stash trips: a short hold in the zone moves everything carried onto the boat.
+const STASH_SECONDS = 1;
+const STASH_FLY = 0.62;       // seconds a crate takes to arc into the boat
+const STASH_STAGGER = 0.08;   // delay between crates leaving the backpack
+const STASH_CELLS = [[-0.27, 0.42], [0.27, 0.42], [-0.27, 0], [0.27, 0], [-0.27, 1.3], [0.27, 1.3], [-0.27, -0.92], [0.27, -0.92]];
+const STASH_SCALE = { 1: 0.9, 2: 1, 3: 1.12 };
+
+// Ammo boxes, medkits and sentry drops.
+const PICK_OFF = 0, PICK_LIVE = 1, PICK_POP = 2;
+const PICK_RADIUS = 1.6;      // walking this close collects
+const PICK_POP_ANIM = 0.32;
+const PICK_HOVER = 0.42, PICK_SCALE = 1.25, PICK_TILT = 0.32;
+const AMMO_BOX_ROUNDS = 12, AMMO_DROP_ROUNDS = 6, MED_HP = 35, MED_DROP_SHARE = 0.25;
+const DROP_POOL = 12, DROP_LIFE = 45, DROP_BLINK = 6, DROP_ARC = 0.45;
+const CRATE_CLEAR = 6.5;      // pickups keep this far from crates
+const DOCK_HALF_WIDTH = 4.5, DOCK_FROM_Z = 50;
+const DRY_MARGIN = 2;         // placed pickups start at least this far above the sea
 
 /** Merge simple parts into one flat-shaded, vertex-coloured geometry. parts: [{ geo, color, pos, rot, scale }] */
 function mergeParts(parts) {
@@ -60,6 +79,27 @@ function columnGeometry(rTop, rBottom, falloff) {
   return geo;
 }
 
+/** Boxes with face shading baked into vertex colours (for an unlit, instance-tinted material). parts: [w, h, d, y, tint] */
+function bakedBoxes(parts) {
+  const positions = [], colors = [];
+  for (const [w, h, d, y, tint] of parts) {
+    const indexed = new THREE.BoxGeometry(w, h, d);
+    const flat = indexed.toNonIndexed();
+    const pos = flat.getAttribute('position'), nor = flat.getAttribute('normal');
+    for (let i = 0; i < pos.count; i++) {
+      const ny = nor.getY(i);
+      const shade = (ny > 0.5 ? 1 : ny < -0.5 ? 0.5 : Math.abs(nor.getX(i)) > 0.5 ? 0.8 : 0.64) * tint;
+      positions.push(pos.getX(i), pos.getY(i) + y, pos.getZ(i));
+      colors.push(shade, shade, shade);
+    }
+    flat.dispose(); indexed.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return geo;
+}
+
 function hullGeometry() {
   const half = 2.4;
   const geo = new THREE.BoxGeometry(1.7, 0.85, half * 2, 2, 1, 4);
@@ -73,11 +113,15 @@ function hullGeometry() {
   return geo;
 }
 
-export function createLoot({ scene, world, rng, bus }) {
+export function createLoot({ scene, world, rng, bus, difficulty }) {
   const T = CFG.LOOT.TIERS;
   const REACH2 = CFG.LOOT.REACH * CFG.LOOT.REACH;
-  // Own random stream for effects, so particle counts never shift the shared sequence.
-  const fx = mulberry32(Math.floor((rng ? rng() : 0.5) * 4294967296));
+  const diff = difficulty || difficultyById();
+  // One value from the shared sequence seeds two private streams (effects and drops; pickup
+  // placement), so nothing here ever shifts what other modules see.
+  const seed = Math.floor((rng ? rng() : 0.5) * 4294967296) >>> 0;
+  const fx = mulberry32(seed);
+  const placeRng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
 
   const root = new THREE.Group();
   root.name = 'loot-root';
@@ -158,10 +202,11 @@ export function createLoot({ scene, world, rng, bus }) {
 
   const UP = new THREE.Vector3(0, 1, 0), AXIS_X = new THREE.Vector3(1, 0, 0);
   const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _v = new THREE.Vector3();
-  const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _c = new THREE.Color();
+  const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _c = new THREE.Color();
   const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
   const tierColor = { 1: new THREE.Color(LOOK[1].color), 2: new THREE.Color(LOOK[2].color), 3: new THREE.Color(LOOK[3].color) };
   const foamColor = new THREE.Color(PALETTE.foam), beaconColor = new THREE.Color(PALETTE.beacon);
+  const ammoColor = new THREE.Color(PALETTE.sentryEye);
 
   const crates = [];
   const slotCursor = { 1: 0, 2: 0, 3: 0 };
@@ -281,15 +326,158 @@ export function createLoot({ scene, world, rng, bus }) {
   fill.name = 'loot-ring-fill'; fill.renderOrder = 2; fill.visible = false;
   root.add(beacon, ring, fill);
 
+  // ---------- stashed crates: one instanced mesh inside the boat, tinted per tier ----------
+  const stashMesh = new THREE.InstancedMesh(
+    keepG(bakedBoxes([[0.42, 0.28, 0.34, 0.14, 1], [0.45, 0.07, 0.37, 0.14, 0.3], [0.12, 0.03, 0.37, 0.285, 0.3]])),
+    keepM(new THREE.MeshBasicMaterial({ vertexColors: true })), Math.max(1, crateCount));
+  stashMesh.name = 'loot-stash'; stashMesh.frustumCulled = false; stashMesh.count = 0;
+  for (let i = 0; i < Math.max(1, crateCount); i++) { stashMesh.setMatrixAt(i, ZERO); stashMesh.setColorAt(i, foamColor); }
+  instanced.push(stashMesh);
+  boat.add(stashMesh);
+  const stashItems = [];
+  for (let i = 0; i < crateCount; i++) {
+    stashItems.push({ tier: 1, t: 0, landed: true, sx: 0, sy: 0, sz: 0, tx: 0, ty: 0, tz: 0, yaw: 0, scale: 1 });
+  }
+  let stashN = 0, stashFlying = 0;
+
+  // ---------- pickups: ammo boxes, medkits and sentry drops ----------
+  const obstacles = world.obstacles || [];
+  const noAmmo = !!diff.infiniteAmmo;
+  const dropChance = Number.isFinite(diff.dropChance) ? diff.dropChance : 0;
+  const wantAmmo = noAmmo ? 0 : Math.max(0, Math.floor(diff.ammoBoxes || 0));
+  const wantMed = Math.max(0, Math.floor(diff.medkits || 0));
+
+  /** Dry, walkable, clear of obstacles, crates, the dock line and the extraction zone. Returns the height or NaN. */
+  function pickupGround(x, z, sea0) {
+    const lim = CFG.ISLAND_RADIUS - 2;
+    if (!Number.isFinite(x) || !Number.isFinite(z) || x * x + z * z > lim * lim) return NaN;
+    if (Math.abs(x) < DOCK_HALF_WIDTH && z > DOCK_FROM_Z) return NaN;
+    if (dist2(x, z, ext.x, ext.z) < (extR + 3) * (extR + 3)) return NaN;
+    const h = world.heightAt(x, z);
+    if (!(h > sea0 + DRY_MARGIN)) return NaN;
+    const e = 0.8;
+    const gx = (world.heightAt(x + e, z) - world.heightAt(x - e, z)) / (2 * e);
+    const gz = (world.heightAt(x, z + e) - world.heightAt(x, z - e)) / (2 * e);
+    if (!(Math.hypot(gx, gz) < CFG.PLAYER.MAX_SLOPE * 0.5)) return NaN;
+    for (const o of obstacles) if (dist2(x, z, o.x, o.z) < (o.r + 0.9) * (o.r + 0.9)) return NaN;
+    for (const c of crates) if (dist2(x, z, c.x, c.z) < CRATE_CLEAR * CRATE_CLEAR) return NaN;
+    return h;
+  }
+
+  /** Up to `need` spots spread around the island and across heights, from meadows, patrol routes and sampled ground. */
+  function placePickups(need) {
+    const chosen = [];
+    if (need <= 0) return chosen;
+    const sea0 = Math.max(CFG.SEA_START, world.seaLevel);
+    const cands = [];
+    const consider = (x, z) => { const h = pickupGround(x, z, sea0); if (Number.isFinite(h)) cands.push({ x, z, h, d: Infinity }); };
+    const meadow = (world.habitats && world.habitats.meadow) || [];
+    for (const m of meadow) consider(m.x + placeRng.range(-1.5, 1.5), m.z + placeRng.range(-1.5, 1.5));
+    for (const route of world.patrolRoutes || []) {
+      for (const pt of route) {
+        const a = placeRng() * Math.PI * 2, r = placeRng.range(2.5, 6);
+        consider(pt.x + Math.cos(a) * r, pt.z + Math.sin(a) * r);
+      }
+    }
+    for (let i = 0; i < 180; i++) {
+      const a = placeRng() * Math.PI * 2, r = (CFG.ISLAND_RADIUS - 2) * Math.sqrt(placeRng());
+      consider(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    // Farthest-point selection (distance plus height difference), leaning away from ground the tide takes.
+    const span = Math.max(1, CFG.SEA_END - sea0);
+    let next = cands.length ? cands[Math.floor(placeRng() * cands.length)] : null;
+    while (next && chosen.length < need) {
+      chosen.push(next);
+      cands.splice(cands.indexOf(next), 1);
+      let bestScore = 0, best = null;
+      for (const c of cands) {
+        c.d = Math.min(c.d, Math.hypot(c.x - next.x, c.z - next.z) + 4 * Math.abs(c.h - next.h));
+        const score = c.d * (0.55 + 0.45 * clamp((c.h - sea0) / span, 0, 1)) * (0.8 + 0.2 * placeRng());
+        if (score > bestScore) { bestScore = score; best = c; }
+      }
+      next = bestScore > 4 ? best : null;          // never stack two pickups on one spot
+    }
+    return chosen;
+  }
+
+  const placedSpots = placePickups(wantAmmo + wantMed);
+  const placedKinds = new Array(wantAmmo + wantMed).fill(wantAmmo > 0 ? 'ammo' : 'med');
+  for (let j = 0; j < wantMed; j++) placedKinds[Math.floor((j + 0.5) * placedKinds.length / wantMed)] = 'med';
+
+  const picks = [];
+  let nAmmo = 0, nMed = 0;
+  const newPick = (drop) => ({
+    kind: 'ammo', state: PICK_OFF, drop, x: 0, z: 0, baseY: 0, fromY: 0, age: 0, t: 0, amount: 0,
+    phase: fx() * Math.PI * 2, slotA: 0, slotM: 0, idx: picks.length
+  });
+  placedSpots.forEach((s, i) => {
+    const p = newPick(false);
+    p.kind = placedKinds[i]; p.state = PICK_LIVE; p.x = s.x; p.z = s.z; p.baseY = s.h;
+    if (p.kind === 'ammo') { p.slotA = nAmmo++; p.amount = AMMO_BOX_ROUNDS; } else { p.slotM = nMed++; p.amount = MED_HP; }
+    picks.push(p);
+  });
+  for (let j = 0; j < DROP_POOL; j++) {
+    const p = newPick(true);
+    p.slotA = nAmmo + j; p.slotM = nMed + j;
+    picks.push(p);
+  }
+
+  const ammoCap = noAmmo ? 1 : nAmmo + DROP_POOL, medCap = nMed + DROP_POOL;
+  const caseMat = keepM(new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.7, metalness: 0.1 }));
+  const cellMat = keepM(new THREE.MeshBasicMaterial({ vertexColors: true }));
+  const cellX = [-0.255, -0.085, 0.085, 0.255];
+  const ammoCaseGeo = keepG(mergeParts([
+    { geo: box(0.78, 0.26, 0.44), color: PALETTE.sentryDark, pos: [0, 0.13, 0] },
+    { geo: box(0.82, 0.05, 0.48), color: PALETTE.sentry, pos: [0, 0.27, 0] },
+    { geo: box(0.06, 0.2, 0.5), color: PALETTE.sentry, pos: [-0.39, 0.13, 0] },
+    { geo: box(0.06, 0.2, 0.5), color: PALETTE.sentry, pos: [0.39, 0.13, 0] }
+  ]));
+  const ammoGlowGeo = keepG(mergeParts([
+    ...cellX.map((x) => ({ geo: box(0.11, 0.07, 0.32), color: PALETTE.sentryEye, pos: [x, 0.315, 0] })),
+    ...cellX.map((x) => ({ geo: box(0.11, 0.13, 0.03), color: PALETTE.sentryEye, pos: [x, 0.13, 0.225] })),
+    ...cellX.map((x) => ({ geo: box(0.11, 0.13, 0.03), color: PALETTE.sentryEye, pos: [x, 0.13, -0.225] }))
+  ]));
+  const medCaseGeo = keepG(mergeParts([
+    { geo: box(0.62, 0.42, 0.5), color: PALETTE.foam, pos: [0, 0.21, 0] },
+    { geo: box(0.66, 0.05, 0.54), color: PALETTE.sentry, pos: [0, 0.3, 0] },
+    { geo: box(0.2, 0.06, 0.08), color: PALETTE.sentryDark, pos: [0, 0.45, 0] }
+  ]));
+  const medGlowGeo = keepG(mergeParts([
+    { geo: box(0.4, 0.03, 0.13), color: PALETTE.beacon, pos: [0, 0.43, 0] },
+    { geo: box(0.13, 0.03, 0.4), color: PALETTE.beacon, pos: [0, 0.43, 0] },
+    { geo: box(0.32, 0.1, 0.03), color: PALETTE.beacon, pos: [0, 0.16, 0.255] },
+    { geo: box(0.1, 0.26, 0.03), color: PALETTE.beacon, pos: [0, 0.16, 0.255] },
+    { geo: box(0.32, 0.1, 0.03), color: PALETTE.beacon, pos: [0, 0.16, -0.255] },
+    { geo: box(0.1, 0.26, 0.03), color: PALETTE.beacon, pos: [0, 0.16, -0.255] }
+  ]));
+  const ammoMeshes = [new THREE.InstancedMesh(ammoCaseGeo, caseMat, ammoCap), new THREE.InstancedMesh(ammoGlowGeo, cellMat, ammoCap)];
+  const medMeshes = [new THREE.InstancedMesh(medCaseGeo, caseMat, medCap), new THREE.InstancedMesh(medGlowGeo, cellMat, medCap)];
+  const pickCol = new THREE.InstancedMesh(keepG(columnGeometry(0.04, 0.13, 1.4)), additive({ opacity: 0.6, vertexColors: true, side: THREE.DoubleSide }), picks.length);
+  pickCol.renderOrder = 2;
+  for (const mesh of [...ammoMeshes, ...medMeshes, pickCol]) {
+    mesh.frustumCulled = false;
+    for (let i = 0; i < mesh.count; i++) mesh.setMatrixAt(i, ZERO);
+    instanced.push(mesh); root.add(mesh);
+  }
+  ammoMeshes[0].name = 'loot-ammo'; medMeshes[0].name = 'loot-med'; pickCol.name = 'loot-pickup-columns';
+  ammoMeshes[0].castShadow = medMeshes[0].castShadow = true;
+  if (noAmmo) ammoMeshes[0].visible = ammoMeshes[1].visible = false;
+  for (let i = 0; i < picks.length; i++) pickCol.setColorAt(i, foamColor);
+
   // ---------- state ----------
   const carried = { count: 0, value: 0, weight: 0 };
+  const stashed = { count: 0, value: 0 };
+  const carriedTiers = [];
+  const markers = [], markerPool = [];
+  for (let i = 0; i < crates.length + picks.length; i++) markerPool.push({ x: 0, z: 0, kind: 'crate', tier: 0 });
+  let stashProgress = 0, stashFlash = 0, disposed = false;
+  let stashText = '', stashTextValue = -1, leaveText = '', leaveTextValue = -1;
   const promptObj = { text: '', progress: 0 };
   let prompt = null;
   let time = 0;
   let holdTarget = null, holdProgress = 0, opening = false, needRelease = false;
   let extractProgress = 0, extracting = false, extracted = false, doneT = 0;
-  let extractText = '', extractTextValue = -1;
-
+  
   function lidRest(c, out) {
     if (c.tier === 3) return out.set(c.x, c.y + c.look.lidY, c.z);
     return out.set(0, c.look.lidY, 0).applyQuaternion(c.quat).add(_v.set(c.x, c.y, c.z));
@@ -307,6 +495,7 @@ export function createLoot({ scene, world, rng, bus }) {
     carried.count += 1;
     carried.value += c.def.value;
     carried.weight = Math.min(1, carried.weight + c.def.weight);
+    carriedTiers.push(c.tier);
     remaining -= 1;
     burst(c.x, c.y + c.look.glowY, c.z, tierColor[c.tier], c.look.burst, 3.2 + c.tier * 0.9);
     holdTarget = null; holdProgress = 0; opening = false; needRelease = true;
@@ -413,10 +602,12 @@ export function createLoot({ scene, world, rng, bus }) {
     boat.rotation.x = Math.sin(time * 0.9 + 1.1) * 0.035;
     boat.rotation.z = Math.sin(time * 1.15) * 0.06;
     lantern.rotation.y = time * 1.5;
+    boat.updateMatrix();
 
     if (extracted) doneT += dt;
-    const flash = extracted ? Math.max(0, 1 - doneT / 1.2) : 0;
-    const p = extracted ? 1 : extractProgress;
+    stashFlash = Math.max(0, stashFlash - dt / 0.6);
+    const flash = (extracted ? Math.max(0, 1 - doneT / 1.2) : 0) + 0.45 * stashFlash;
+    const p = extracted ? 1 : Math.max(extractProgress, stashProgress);
     const pulse = 0.5 + 0.5 * Math.sin(time * 3);
 
     ring.position.set(ext.x, deck + 0.07, ext.z);
@@ -434,6 +625,153 @@ export function createLoot({ scene, world, rng, bus }) {
     const bw = 1 + 0.12 * pulse + p * 1.4 + flash * 3;
     beacon.scale.set(bw, BEACON_HEIGHT, bw);
     beaconMat.opacity = clamp(0.42 + 0.12 * pulse + p * 0.3 + flash * 0.4, 0, 1);
+  }
+
+  // ---------- stash trips ----------
+  function doStash(px, py, pz) {
+    boat.updateMatrix();
+    _m2.copy(boat.matrix).invert();
+    for (let i = 0; i < carriedTiers.length && stashN < stashItems.length; i++) {
+      const item = stashItems[stashN], k = stashN, cell = STASH_CELLS[k % STASH_CELLS.length], layer = Math.floor(k / STASH_CELLS.length);
+      _v.set(px + (fx() - 0.5) * 0.5, py + 1.1 + fx() * 0.3, pz + (fx() - 0.5) * 0.5).applyMatrix4(_m2);
+      item.tier = carriedTiers[i]; item.t = -i * STASH_STAGGER; item.landed = false;
+      item.sx = _v.x; item.sy = _v.y; item.sz = _v.z;
+      const inward = Math.max(0.4, 1 - 0.12 * layer);
+      item.tx = cell[0] * inward + (fx() - 0.5) * 0.04; item.ty = 0.47 + layer * 0.3; item.tz = cell[1] + (fx() - 0.5) * 0.05;
+      item.yaw = (fx() - 0.5) * 0.5; item.scale = STASH_SCALE[item.tier] || 1;
+      stashMesh.setMatrixAt(k, ZERO);
+      stashMesh.setColorAt(k, tierColor[item.tier] || foamColor);
+      stashN += 1; stashFlying += 1;
+    }
+    stashMesh.count = stashN;
+    stashMesh.instanceMatrix.needsUpdate = true;
+    stashMesh.instanceColor.needsUpdate = true;
+    const moved = { value: carried.value, count: carried.count };
+    stashed.count += carried.count; stashed.value += carried.value;
+    carried.count = 0; carried.value = 0; carried.weight = 0;
+    carriedTiers.length = 0;
+    burst(px, py + 1, pz, beaconColor, 18, 3);
+    stashProgress = 0; stashFlash = 1; needRelease = true;
+    bus.emit('stash', moved);
+  }
+
+  function updateStash(dt) {
+    if (stashFlying === 0) return;
+    for (let i = 0; i < stashN; i++) {
+      const it = stashItems[i];
+      if (it.landed) continue;
+      it.t += dt;
+      if (it.t < 0) continue;
+      const k = clamp(it.t / STASH_FLY, 0, 1), e = k * k * (3 - 2 * k);
+      _p.set(it.sx + (it.tx - it.sx) * e, it.sy + (it.ty - it.sy) * e + 1.8 * 4 * k * (1 - k), it.sz + (it.tz - it.sz) * e);
+      _q.setFromAxisAngle(UP, it.yaw + (1 - k) * 6).multiply(_q2.setFromAxisAngle(AXIS_X, (1 - k) * 2.2));
+      const sc = it.scale * (0.6 + 0.4 * k);
+      stashMesh.setMatrixAt(i, _m.compose(_p, _q, _s.set(sc, sc, sc)));
+      if (k >= 1) {
+        it.landed = true; stashFlying -= 1;
+        _v.set(it.tx, it.ty + 0.2, it.tz).applyMatrix4(boat.matrix);
+        burst(_v.x, _v.y, _v.z, tierColor[it.tier] || beaconColor, 6, 1.8);
+      }
+    }
+    stashMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------- pickups and drops ----------
+  function pickOff(p) {
+    p.state = PICK_OFF;
+    if (p.kind === 'ammo') { ammoMeshes[0].setMatrixAt(p.slotA, ZERO); ammoMeshes[1].setMatrixAt(p.slotA, ZERO); }
+    else { medMeshes[0].setMatrixAt(p.slotM, ZERO); medMeshes[1].setMatrixAt(p.slotM, ZERO); }
+    pickCol.setMatrixAt(p.idx, ZERO);
+  }
+
+  function drawPick(p) {
+    const ammo = p.kind === 'ammo', pair = ammo ? ammoMeshes : medMeshes, slot = ammo ? p.slotA : p.slotM;
+    let y = p.baseY + PICK_HOVER + 0.09 * Math.sin(time * 2.1 + p.phase);
+    let s = PICK_SCALE, colK = 0.5 + 0.18 * Math.sin(time * 3.2 + p.phase), colH = p.drop ? 2.4 : 3.4;
+    let spin = time * 0.9 + p.phase;
+    if (p.state === PICK_POP) {
+      const k = clamp(p.t / PICK_POP_ANIM, 0, 1);
+      y += 1.1 * k; s *= (1 + 0.7 * Math.sin(k * Math.PI)) * (1 - k * k); colK *= 2 * (1 - k); colH *= 1 + 1.5 * k; spin += k * 6;
+    } else if (p.drop) {
+      if (p.age < DROP_ARC) {
+        const k = p.age / DROP_ARC;
+        y = p.fromY + (y - p.fromY) * k + 1.3 * 4 * k * (1 - k); s *= 0.35 + 0.65 * k; spin += (1 - k) * 7; colK *= k;
+      }
+      const left = DROP_LIFE - p.age;
+      if (left < DROP_BLINK && Math.sin(time * (left < 2 ? 30 : 14)) < -0.15) { s = 0; colK = 0; }
+    }
+    _q.setFromAxisAngle(UP, spin).multiply(_q2.setFromAxisAngle(AXIS_X, PICK_TILT));
+    _m.compose(_p.set(p.x, y, p.z), _q, _s.set(s, s, s));
+    pair[0].setMatrixAt(slot, _m); pair[1].setMatrixAt(slot, _m);
+    _q.identity();
+    pickCol.setMatrixAt(p.idx, _m.compose(_p.set(p.x, p.baseY, p.z), _q, _s.set(1, Math.max(colH, 1e-4), 1)));
+    pickCol.setColorAt(p.idx, _c.copy(ammo ? ammoColor : beaconColor).multiplyScalar(Math.max(0, colK)));
+  }
+
+  function collect(p) {
+    p.state = PICK_POP; p.t = 0;
+    burst(p.x, p.baseY + PICK_HOVER + 0.2, p.z, p.kind === 'ammo' ? ammoColor : beaconColor, 10, 2.6);
+    if (p.kind === 'ammo') bus.emit('ammo-pickup', { rounds: p.amount, x: p.x, z: p.z });
+    else bus.emit('med-pickup', { hp: p.amount, x: p.x, z: p.z });
+  }
+
+  function updatePickups(dt, player, active, sea, px, pz) {
+    let hurt = !(player.hp >= CFG.PLAYER.MAX_HP);
+    const r2 = PICK_RADIUS * PICK_RADIUS;
+    for (const p of picks) {
+      if (p.state === PICK_OFF) continue;
+      if (p.state === PICK_POP) {
+        p.t += dt;
+        if (p.t >= PICK_POP_ANIM) pickOff(p); else drawPick(p);
+        continue;
+      }
+      p.age += dt;
+      if (sea - p.baseY > CFG.LOOT.SINK_DEPTH || (p.drop && p.age >= DROP_LIFE)) { pickOff(p); continue; }
+      if (active && (!p.drop || p.age >= DROP_ARC) && (p.kind === 'ammo' || hurt) && dist2(px, pz, p.x, p.z) <= r2) {
+        if (p.kind === 'med') hurt = false;          // one medkit a frame: the heal lands after this update
+        collect(p);
+      }
+      drawPick(p);
+    }
+  }
+
+  function onSentryDestroyed(e) {
+    if (disposed || !e || !Number.isFinite(e.x) || !Number.isFinite(e.z)) return;
+    const roll = fx();
+    if (!e.heavy && !(roll < dropChance)) return;
+    const kind = noAmmo || fx() < MED_DROP_SHARE ? 'med' : 'ammo';
+    const at = resolveCircles(e.x, e.z, 0.6, obstacles);
+    const ground = world.heightAt(at.x, at.z);
+    if (!Number.isFinite(at.x) || !Number.isFinite(at.z) || !Number.isFinite(ground)) return;
+    let slot = null;
+    for (const p of picks) if (p.drop && p.state === PICK_OFF) { slot = p; break; }
+    if (!slot) {                                     // pool full: the oldest drop gives way
+      for (const p of picks) if (p.drop && p.state === PICK_LIVE && (!slot || p.age > slot.age)) slot = p;
+      if (!slot) return;
+      pickOff(slot);
+    }
+    slot.kind = kind; slot.state = PICK_LIVE; slot.x = at.x; slot.z = at.z; slot.baseY = ground;
+    slot.fromY = Math.max(ground + 0.3, Number.isFinite(e.y) ? e.y : ground + 1.2);
+    slot.age = 0; slot.t = 0; slot.amount = kind === 'ammo' ? AMMO_DROP_ROUNDS : MED_HP;
+    bus.emit('loot-drop', { kind, amount: slot.amount, x: slot.x, z: slot.z });
+  }
+  const offDestroyed = bus.on('sentry-destroyed', onSentryDestroyed);
+
+  function refreshMarkers() {
+    let n = 0;
+    for (const c of crates) {
+      if (c.state !== IDLE) continue;
+      const m = markerPool[n];
+      m.x = c.x; m.z = c.z; m.kind = 'crate'; m.tier = c.tier;
+      markers[n++] = m;
+    }
+    for (const p of picks) {
+      if (p.state !== PICK_LIVE || (p.drop && p.age < DROP_ARC)) continue;
+      const m = markerPool[n];
+      m.x = p.x; m.z = p.z; m.kind = p.kind === 'ammo' ? 'ammo' : 'med'; m.tier = 0;
+      markers[n++] = m;
+    }
+    markers.length = n;
   }
 
   function update(dt, player, input, t01) {
@@ -469,7 +807,19 @@ export function createLoot({ scene, world, rng, bus }) {
     }
 
     const inZone = active && !target && dist2(px, pz, ext.x, ext.z) <= extR * extR;
-    if (inZone && want) {
+    // Carrying something: the hold stashes it. Hands empty: the hold leaves the island.
+    const stashMode = inZone && carried.count > 0;
+    let stashedNow = false;
+    if (stashMode && want) {
+      stashProgress = Math.min(1, stashProgress + dt / STASH_SECONDS);
+      if (stashProgress >= 1 - DONE_EPS) {
+        const py = Number.isFinite(player.position.y) ? player.position.y : world.heightAt(px, pz);
+        doStash(px, py, pz);
+        stashedNow = true;
+      }
+    } else stashProgress = 0;
+
+    if (inZone && !stashMode && !stashedNow && want) {
       if (!extracting) { extracting = true; bus.emit('extract-start', {}); }
       extractProgress = Math.min(1, extractProgress + dt / CFG.EXTRACT.HOLD_SECONDS);
       if (extractProgress >= 1 - DONE_EPS) {
@@ -479,7 +829,7 @@ export function createLoot({ scene, world, rng, bus }) {
           const a = fx() * Math.PI * 2, r = extR * (0.3 + 0.7 * fx());
           spawn(ext.x + Math.cos(a) * r, deck + 0.1, ext.z + Math.sin(a) * r, Math.cos(a) * 1.2, 4 + fx() * 6, Math.sin(a) * 1.2, 0.9 + fx() * 0.8, 3, 0.1 + fx() * 0.14, beaconColor);
         }
-        bus.emit('extract-done', { value: carried.value, count: carried.count });
+        bus.emit('extract-done', { value: stashed.value, count: stashed.count });
       }
     } else if (!extracted) {
       if (extracting) { extracting = false; bus.emit('extract-cancel', {}); }
@@ -489,32 +839,42 @@ export function createLoot({ scene, world, rng, bus }) {
     // prompt
     if (extracted || !alive) prompt = null;
     else if (target && !opened) { promptObj.text = target.text; promptObj.progress = holdProgress; prompt = promptObj; }
-    else if (inZone) {
-      if (extractTextValue !== carried.value) {
-        extractTextValue = carried.value;
-        extractText = carried.count > 0 ? `Hold E: Extract with ${carried.value}` : 'Hold E: Leave empty-handed';
+    else if (inZone && carried.count > 0) {
+      if (stashTextValue !== carried.value) { stashTextValue = carried.value; stashText = `Hold E: Stash ${carried.value} on the boat`; }
+      promptObj.text = stashText; promptObj.progress = stashProgress; prompt = promptObj;
+    } else if (inZone) {
+      if (leaveTextValue !== stashed.value) {
+        leaveTextValue = stashed.value;
+        leaveText = stashed.count > 0 ? `Hold E: Leave with ${stashed.value}` : 'Hold E: Leave empty-handed';
       }
-      promptObj.text = extractText; promptObj.progress = extractProgress; prompt = promptObj;
+      promptObj.text = leaveText; promptObj.progress = extractProgress; prompt = promptObj;
     } else prompt = null;
 
     player.carryWeight = carried.weight;
+    updatePickups(dt, player, active, sea, px, pz);
 
     // visuals
     for (const c of crates) if (c.state !== GONE) drawCrate(c, dt, sea);
     for (const mesh of instanced) {
-      if (mesh === partMesh) continue;
+      if (mesh === partMesh || mesh === stashMesh) continue;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
-    updateParticles(dt);
     drawExtraction(dt, sea, inZone);
+    updateStash(dt);
+    updateParticles(dt);
+    refreshMarkers();
   }
 
   // first frame's transforms, so the scene is correct before the first update
   for (const c of crates) drawCrate(c, 0, world.seaLevel);
+  for (const p of picks) if (p.state === PICK_LIVE) drawPick(p);
   drawExtraction(0, world.seaLevel, false);
+  refreshMarkers();
 
   function dispose() {
+    disposed = true;
+    offDestroyed();
     scene.remove(root);
     root.clear();
     boat.clear();
@@ -522,17 +882,21 @@ export function createLoot({ scene, world, rng, bus }) {
     for (const g of geometries) g.dispose();
     for (const m of materials) m.dispose();
     instanced.length = geometries.length = materials.length = 0;
-    crates.length = 0;
+    crates.length = 0; picks.length = 0; markers.length = 0; stashItems.length = 0;
+    stashN = stashFlying = 0;
     holdTarget = null; prompt = null;
   }
 
   return {
     update,
     carried,
+    stashed,
+    markers,
     total,
     get remaining() { return remaining; },
     get prompt() { return prompt; },
     get extractProgress() { return extractProgress; },
+    get stashProgress() { return stashProgress; },
     get extracted() { return extracted; },
     dispose
   };

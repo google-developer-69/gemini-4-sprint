@@ -17,18 +17,23 @@ const KEY_SPRINT = ['ShiftLeft', 'ShiftRight'];
 const KEY_CROUCH = ['KeyC']; // not Ctrl: Ctrl+W closes the tab mid-run
 const GAME_KEYS = new Set([
   ...KEY_FORWARD, ...KEY_BACK, ...KEY_LEFT, ...KEY_RIGHT, ...KEY_SPRINT, ...KEY_CROUCH,
-  'Space', 'KeyE', 'KeyQ', 'KeyP', 'KeyM'
+  'Space', 'KeyE', 'KeyQ', 'KeyP', 'KeyM', 'KeyR'
 ]);
+const SENS_MIN = 0.05, SENS_MAX = 5;
 
-// Touch buttons: a two-column cluster in the bottom-right corner, clear of the screen centre.
+// Touch buttons: a cluster in the bottom-right corner, clear of the screen centre. FIRE is the
+// large one nearest the resting right thumb; a drag that starts on it also turns the camera.
+const BUTTON_SIZE = 64;
 const BUTTONS = [
   { id: 'jump', label: 'JUMP', right: 16, bottom: 24 },
   { id: 'crouch', label: 'CROUCH', right: 92, bottom: 24 },
   { id: 'interact', label: 'USE', right: 16, bottom: 100 },
   { id: 'sprint', label: 'RUN', right: 92, bottom: 100 },
-  { id: 'emp', label: 'EMP', right: 16, bottom: 176 }
+  { id: 'emp', label: 'EMP', right: 16, bottom: 176 },
+  { id: 'reload', label: 'RELOAD', right: 92, bottom: 176, size: 60 },
+  { id: 'fire', label: 'FIRE', right: 164, bottom: 56, size: 84 },
+  { id: 'aim', label: 'AIM', right: 164, bottom: 152, size: 60 }
 ];
-const BUTTON_SIZE = 64;
 
 export function createInput(domElement) {
   const doc = document;
@@ -45,7 +50,14 @@ export function createInput(domElement) {
     stickId: null, stickX: 0, stickY: 0, originX: 0, originY: 0,
     lookId: null, lookX: 0, lookY: 0,
     touchInteract: false, touchSprint: false, touchCrouch: false,
-    expectUnlock: false, lastPause: -1e9
+    expectUnlock: false, lastPause: -1e9,
+    mouseFire: false, touchFire: false, firePress: false, reload: false,
+    mouseAim: false, aimLatch: false, touchAim: false,
+    sensitivity: 1, invertY: false, aimToggle: false
+  };
+  const addLook = (dx, dy) => {
+    state.lookDX += dx * state.sensitivity;
+    state.lookDY += dy * state.sensitivity * (state.invertY ? -1 : 1);
   };
 
   const on = (target, type, fn, opts) => {
@@ -54,7 +66,8 @@ export function createInput(domElement) {
   };
   const anyDown = (codes) => { for (const c of codes) if (keys.has(c)) return true; return false; };
   const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
-  const pointerLocked = () => doc.pointerLockElement === domElement;
+  // data-assume-lock is set only by automated play-tests (?nolock=1), which cannot capture the pointer.
+  const pointerLocked = () => doc.pointerLockElement === domElement || Boolean(domElement.dataset && domElement.dataset.assumeLock === '1');
 
   function pressPause() {
     const t = now();
@@ -111,14 +124,15 @@ export function createInput(domElement) {
       const el = doc.createElement('div');
       el.setAttribute('role', 'button');
       el.textContent = b.label;
-      el.style.cssText = `position:absolute;width:${BUTTON_SIZE}px;height:${BUTTON_SIZE}px;` +
+      const size = b.size || BUTTON_SIZE;
+      el.style.cssText = `position:absolute;width:${size}px;height:${size}px;` +
         `right:calc(${b.right}px + env(safe-area-inset-right, 0px));` +
         `bottom:calc(${b.bottom}px + env(safe-area-inset-bottom, 0px));` +
         `border-radius:50%;border:2px solid ${CSS.line};background:${CSS.panel};color:${CSS.ink};` +
         `font:700 11px/1 ${CSS.font};letter-spacing:0.04em;display:flex;align-items:center;` +
         'justify-content:center;pointer-events:auto;touch-action:none;box-sizing:border-box;' +
         '-webkit-tap-highlight-color:transparent;';
-      on(el, 'touchstart', (e) => { e.preventDefault(); buttonDown(b.id); }, { passive: false });
+      on(el, 'touchstart', (e) => { e.preventDefault(); buttonDown(b.id, e); }, { passive: false });
       const up = (e) => { e.preventDefault(); buttonUp(b.id); };
       on(el, 'touchend', up, { passive: false });
       on(el, 'touchcancel', up, { passive: false });
@@ -141,9 +155,16 @@ export function createInput(domElement) {
     refreshOverlay();
   }
 
-  function buttonDown(id) {
+  function buttonDown(id, e) {
     if (!state.enabled) return;
-    if (id === 'jump') { state.jump = true; paintButton('jump', true); }
+    if (id === 'fire') {
+      state.touchFire = true; state.firePress = true; paintButton('fire', true);
+      // The firing thumb keeps steering: its drag is the look drag unless another finger has it.
+      const t = e && e.changedTouches && e.changedTouches[0];
+      if (t && state.lookId === null) { state.lookId = t.identifier; state.lookX = t.clientX; state.lookY = t.clientY; }
+    } else if (id === 'aim') { state.touchAim = !state.touchAim; paintButton('aim', state.touchAim); }
+    else if (id === 'reload') { state.reload = true; paintButton('reload', true); }
+    else if (id === 'jump') { state.jump = true; paintButton('jump', true); }
     else if (id === 'emp') { state.emp = true; paintButton('emp', true); }
     else if (id === 'interact') { state.touchInteract = true; paintButton('interact', true); }
     else if (id === 'sprint') { state.touchSprint = !state.touchSprint; paintButton('sprint', state.touchSprint); }
@@ -156,7 +177,8 @@ export function createInput(domElement) {
 
   function buttonUp(id) {
     if (id === 'interact') { state.touchInteract = false; paintButton('interact', false); }
-    else if (id === 'jump' || id === 'emp') paintButton(id, false);
+    else if (id === 'fire') { state.touchFire = false; paintButton('fire', false); }
+    else if (id === 'jump' || id === 'emp' || id === 'reload') paintButton(id, false);
   }
 
   function releaseStick() {
@@ -209,8 +231,7 @@ export function createInput(domElement) {
       } else if (t.identifier === state.lookId) {
         ours = true;
         if (state.enabled) {
-          state.lookDX += (t.clientX - state.lookX) * TOUCH_SENS;
-          state.lookDY += (t.clientY - state.lookY) * TOUCH_SENS;
+          addLook((t.clientX - state.lookX) * TOUCH_SENS, (t.clientY - state.lookY) * TOUCH_SENS);
         }
         state.lookX = t.clientX; state.lookY = t.clientY;
       }
@@ -243,6 +264,7 @@ export function createInput(domElement) {
     else if (code === 'KeyQ') state.emp = true;
     else if (code === 'KeyP') pressPause();
     else if (code === 'KeyM') state.mute = true;
+    else if (code === 'KeyR') state.reload = true;
   }
 
   function onKeyUp(e) {
@@ -255,8 +277,30 @@ export function createInput(domElement) {
     if (!state.enabled || !pointerLocked()) return;
     const mx = e.movementX || 0, my = e.movementY || 0;
     if (Math.abs(mx) > MAX_MOUSE_JUMP || Math.abs(my) > MAX_MOUSE_JUMP) return;
-    state.lookDX += mx * MOUSE_SENS;
-    state.lookDY += my * MOUSE_SENS;
+    addLook(mx * MOUSE_SENS, my * MOUSE_SENS);
+  }
+
+  function onMouseDown(e) {
+    // Without pointer lock this is the click that captures the pointer (or a click on a menu): not a shot.
+    if (!state.enabled || state.isTouch || !pointerLocked()) return;
+    if (e.button === 0) { state.mouseFire = true; state.firePress = true; }
+    else if (e.button === 2) {
+      if (state.aimToggle) state.aimLatch = !state.aimLatch; else state.mouseAim = true;
+      if (e.cancelable) e.preventDefault();
+    }
+  }
+
+  function onMouseUp(e) {
+    if (e.button === 0) state.mouseFire = false;
+    else if (e.button === 2) state.mouseAim = false;
+  }
+
+  function onContextMenu(e) { if (e.cancelable) e.preventDefault(); }
+
+  function releaseTriggers() {
+    state.mouseFire = false; state.touchFire = false; state.firePress = false; state.reload = false;
+    state.mouseAim = false; state.aimLatch = false; state.touchAim = false;
+    paintButton('fire', false); paintButton('aim', false); paintButton('reload', false);
   }
 
   function onLockChange() {
@@ -265,6 +309,7 @@ export function createInput(domElement) {
     if (!state.expectUnlock && state.enabled && !state.isTouch) pressPause();
     state.expectUnlock = false;
     keys.clear();
+    releaseTriggers();
   }
 
   function clearHeld() {
@@ -273,6 +318,7 @@ export function createInput(domElement) {
     state.lookId = null;
     state.touchInteract = false; paintButton('interact', false);
     state.touchCrouch = false; paintButton('crouch', false);
+    releaseTriggers();
     releaseStick();
   }
 
@@ -286,7 +332,10 @@ export function createInput(domElement) {
   on(doc, 'visibilitychange', onVisibility);
   on(doc, 'mousemove', onMouseMove);
   on(doc, 'pointerlockchange', onLockChange);
+  on(doc, 'mousedown', onMouseDown);
+  on(doc, 'mouseup', onMouseUp);
   on(domElement, 'click', onClick);
+  on(domElement, 'contextmenu', onContextMenu);
   on(win, 'touchstart', onTouchStart, { passive: false });
   on(win, 'touchmove', onTouchMove, { passive: false });
   on(win, 'touchend', onTouchEnd);
@@ -322,6 +371,10 @@ export function createInput(domElement) {
     get empPressed() { return state.enabled && state.emp; },
     get pausePressed() { return state.enabled && state.pause; },
     get mutePressed() { return state.enabled && state.mute; },
+    get fire() { return state.enabled && (state.mouseFire || state.touchFire); },
+    get firePressed() { return state.enabled && state.firePress; },
+    get aim() { return state.enabled && (state.mouseAim || state.aimLatch || state.touchAim); },
+    get reloadPressed() { return state.enabled && state.reload; },
     get locked() { return state.isTouch || pointerLocked(); },
     get isTouch() { return state.isTouch; },
 
@@ -337,9 +390,20 @@ export function createInput(domElement) {
       state.expectUnlock = true;
       doc.exitPointerLock();
     },
+    /** Live player options: look speed multiplier, inverted vertical look, aim as a toggle. */
+    setOptions(options) {
+      const o = options || {};
+      if (Number.isFinite(o.sensitivity)) state.sensitivity = Math.min(SENS_MAX, Math.max(SENS_MIN, o.sensitivity));
+      if (typeof o.invertY === 'boolean') state.invertY = o.invertY;
+      if (typeof o.aimToggle === 'boolean' && o.aimToggle !== state.aimToggle) {
+        state.aimToggle = o.aimToggle;
+        state.aimLatch = false; state.mouseAim = false;
+      }
+    },
     endFrame() {
       state.lookDX = 0; state.lookDY = 0;
       state.jump = false; state.emp = false; state.pause = false; state.mute = false;
+      state.firePress = false; state.reload = false;
     },
     setEnabled(flag) {
       const enabled = !!flag;

@@ -234,6 +234,17 @@ function makeTexture() {
 // ---------------------------------------------------------------------------------------------
 // The body, the outfits and the hair. Returns { boneName: [geometry, ...] } plus pivots.
 
+// The pistol: where it sits in the hand and on the thigh, and how the arms handle it.
+const GUN = {
+  RAKE: 0.22,                       // grip angle, radians
+  HOLSTER_AFTER: 3.5,               // seconds without aiming, firing or reloading before it is put away
+  MUZZLE: [0, 0.008, -0.142],       // barrel tip in gun space
+  HAND: [-0.012, -0.107, -0.048],   // gun origin in the right hand's space (times hand scale)
+  HOLSTER_Y: -0.12, HOLSTER_TURN: 0.8,   // down the thigh, and how far round towards the back (radians)
+  REACH_ONE: 0.93, REACH_TWO: 0.9,  // share of the arm's length used when aiming with one hand, or two
+  KICK_PITCH: 0.24, KICK_BACK: 0.05 // muzzle flip (radians) and slide back (metres) at the peak of a shot
+};
+
 const HEAD_CENTRE = [0.122, 0.012];                   // y, z of the hair cap centre in head space
 const HEAD_SQUASH = 0.88;                             // the head is modelled a little tall, then set to 7.5 heads
 function headRings(jaw) {
@@ -269,6 +280,7 @@ function buildParts(look, d) {
   const legCol = (side) => (id === 'diver' ? (s) => (side * s > 0.8 ? pri : sec) : id === 'street' ? (s) => (side * s > 0.9 ? white : sec) : O.legs);
   const hipCol = id === 'diver' ? (s) => (Math.abs(s) > 0.86 ? pri : sec) : id === 'street' ? (s) => (Math.abs(s) > 0.95 ? white : sec) : O.legs;
   const tf = O.tf, lf = O.lf, sf = O.sf;
+  let holsterR = 0.11;
   /** Front surface (z, negative) of a squared loft at height y and offset x. */
   const surface = (rings, p) => (y, x) => {
     const r = ringAt(rings, y), e = 2 / p;
@@ -377,6 +389,16 @@ function buildParts(look, d) {
 
     // --- per-side outfit details ---
     const thighR = 0.074 * lg + lf;
+    if (side > 0) {
+      // Thigh holster for the pistol: a shell and the strap that holds it. It sits round towards
+      // the back of the leg, where a hanging hand and a swinging arm do not pass through it.
+      const sr = ringAt(thigh, -0.13 * k)[1] + lf + 0.005, shell = pad(0.024, 0.15 * k, 0.074, 0, 0, 0, gear, 'plain');
+      shell.rotateY(-GUN.HOLSTER_TURN);
+      shell.translate((thighR + 0.008) * Math.cos(GUN.HOLSTER_TURN), -0.2 * k, (thighR + 0.008) * Math.sin(GUN.HOLSTER_TURN));
+      add(`thigh${S}`, shell);
+      add(`thigh${S}`, loft([[-0.118 * k, sr], [-0.142 * k, sr]], { col: gear, capA: 0.15, capB: 0.15 }));
+      holsterR = thighR + 0.023;
+    }
     if (id === 'explorer' || id === 'tactical') {
       const pc = dark(sec, id === 'explorer' ? 0.86 : 0.8);
       add(`thigh${S}`, pad(0.034, 0.12 * k, 0.1, side * (thighR + 0.004), -0.21 * k, 0, pc, 'cloth'));
@@ -482,6 +504,21 @@ function buildParts(look, d) {
   add('packPouch', pad(0.16 * k, 0.14 * k, 0.085 * k, 0, 0, 0, dark(leather, 0.85), 'cloth'));
   add('packPouch', pad(0.17 * k, 0.04 * k, 0.09 * k, 0, 0.055 * k, 0, dark(leather, 0.6), 'cloth'));
 
+  // --- pulse pistol. Gun space: barrel along -Z, sights up (+Y), grip down and raked back ---
+  {
+    const metal = hex(PALETTE.sentryDark), glow = hex(PALETTE.sentryEye), gun = [];
+    gun.push(pad(0.03, 0.04, 0.17, 0, 0.006, -0.04, metal, 'plain'));                      // receiver
+    gun.push(pad(0.024, 0.028, 0.085, 0, -0.02, -0.078, dark(metal, 0.78), 'plain'));       // emitter housing under the barrel
+    gun.push(pad(0.035, 0.012, 0.062, 0, 0.012, -0.028, glow, 'plain'));                    // charge band, proud of both sides
+    gun.push(pad(0.012, 0.01, 0.105, 0, 0.031, -0.04, dark(metal, 0.7), 'plain'));          // sight rail
+    gun.push(ball(0.0115, 0.0115, 0.013, 0, 0.008, -0.127, glow, 'plain', 10, 7));          // the emitter itself
+    gun.push(ball(0.007, 0.012, 0.022, 0, -0.026, -0.012, dark(metal, 0.85), 'plain', 8, 6));   // trigger guard
+    const grip = pad(0.026, 0.09, 0.04, 0, 0, 0, dark(metal, 0.86), 'plain');
+    const cell = pad(0.029, 0.016, 0.043, 0, -0.046, 0, mix(glow, metal, 0.35), 'plain');   // the cell swapped on a reload
+    for (const g of [grip, cell]) { g.rotateX(-GUN.RAKE); g.translate(0, -0.058, 0.032); gun.push(g); }
+    for (const g of gun) { g.scale(k, k, k); add('gun', g); }
+  }
+
   // --- head and face (built at unit scale, then scaled with the body) ---
   const H = headRings(d.jaw), head = [];
   const faceZ = (y, x) => { const r = ringAt(H, y); return r[3] - r[2] * Math.sqrt(Math.max(0, 1 - (x / r[1]) ** 2)); };
@@ -505,10 +542,40 @@ function buildParts(look, d) {
   const sway = [];
   let swayPivot = [0, 0, 0];
   const [capY, capZ] = HEAD_CENTRE;
+  // The skull exactly as lofted above, dome included, so the hair can be fitted to it. An ellipsoid
+  // that only roughly matches lets the forehead show through as a skin-coloured patch at the hairline.
+  const crown = H[H.length - 1], dome = 0.5 * Math.min(crown[1], crown[2]);
+  const skull = [...H, [crown[0] + dome * 0.5, crown[1] * 0.74, crown[2] * 0.74, crown[3]], [crown[0] + dome, 1e-4, 1e-4, crown[3]]].map(ring);
+  const inSkull = (x, y, z) => {
+    if (y <= skull[0][0] || y >= crown[0] + dome) return false;
+    const r = ringAt(skull, y), a = x / r[1], b = (z - r[3]) / r[2];
+    return a * a + b * b < 1;
+  };
+  /** Distance from the hair centre to the scalp along a unit direction. */
+  const scalp = (dx, dy, dz) => {
+    let lo = 0, hi = 0.22;
+    for (let i = 0; i < 14; i += 1) { const mid = (lo + hi) / 2; if (inSkull(dx * mid, capY + dy * mid, capZ + dz * mid)) lo = mid; else hi = mid; }
+    return hi;
+  };
+  /**
+   * A cap of hair `th` thick over the top of the head, reaching `reach` radians down from a crown
+   * tilted back by `tilt`. Every point clears the scalp, and the rim comes down onto it, so the
+   * hairline is a clean edge on the skin with nothing poking through above it.
+   */
   const cap = (th, reach, tilt, color) => {
-    const g = new THREE.SphereGeometry(1, 18, 9, 0, TAU, 0, reach);
+    const WS = 20, HS = 10;
+    const g = new THREE.SphereGeometry(1, WS, HS, 0, TAU, 0, reach - 0.06);
     g.scale(0.082 + th, 0.116 + th, 0.1 + th);
-    g.rotateX(tilt);
+    g.rotateX(tilt + 0.06);
+    const pos = g.attributes.position, nor = g.attributes.normal, clear = clamp(th * 0.75, 0.0045, 0.007);
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), len = Math.hypot(x, y, z) || 1;
+      const dx = x / len, dy = y / len, dz = z / len, row = Math.floor(i / (WS + 1));
+      const s = scalp(dx, dy, dz);
+      const r = row === HS ? s + 0.0025 : Math.max(len, s + clear);
+      pos.setXYZ(i, dx * r, dy * r, dz * r);
+      nor.setXYZ(i, dx, dy, dz);
+    }
     g.translate(0, capY, capZ);
     head.push(bandUV(paint(g, color), 'hair'));
   };
@@ -569,7 +636,7 @@ function buildParts(look, d) {
   }
   for (const g of head) { g.scale(k, k * HEAD_SQUASH, k); add('head', g); }
   for (const g of sway) { g.scale(k, k, k); add('hair', g); }
-  return { parts, swayPivot: [swayPivot[0] * k, swayPivot[1] * k * HEAD_SQUASH, swayPivot[2] * k], tf };
+  return { parts, swayPivot: [swayPivot[0] * k, swayPivot[1] * k * HEAD_SQUASH, swayPivot[2] * k], tf, holsterR };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -595,6 +662,15 @@ const level = (v) => (v === true ? 1 : Number.isFinite(v) ? clamp(v, 0, 1) : 0);
  *   turn        yaw rate in rad/s, positive turning left; leans into the turn
  *   carry       0..1 load on the back; heavier posture (defaults to the setCarry value)
  *   flinch      0..1 hit reaction, flinchSide -1 or +1 picks the twist direction
+ *   aim         0..1 (or true): the pistol is up and pointing; two hands standing still, one on the move
+ *   aimPitch    radians, positive up: where the gun points, relative to level
+ *   aimYaw      radians, positive left: where the gun points, relative to the way the body faces
+ *   fire        pulse: 1 on the frame of a shot kicks the arm and wrist, then it settles by itself
+ *   reload      0 when not reloading, else progress 0..1: lower the gun, swap the cell, bring it back
+ *
+ * The pistol sits in a thigh holster until aim, fire or reload asks for it, and goes back a few
+ * seconds after the last of them. `muzzle` is an Object3D at the barrel tip (use its world matrix),
+ * `aimWeight` is how far up the gun is (0..1) and `gunDrawn` says whether it is in the hand.
  */
 export function createCharacter(lookIn) {
   let look = normaliseLook(lookIn);
@@ -621,8 +697,11 @@ export function createCharacter(lookIn) {
     upperL: armL.shoulder, foreL: armL.elbow, handL: armL.wrist, upperR: armR.shoulder, foreR: armR.elbow, handR: armR.wrist,
     thighL: legL.hip, shinL: legL.knee, footL: legL.ankle, thighR: legR.hip, shinR: legR.knee, footR: legR.ankle
   };
+  bones.gun = legR.hip;
+  const muzzle = new THREE.Object3D();
+  muzzle.name = 'muzzle';
   let meshes = {};
-  let packZ = 0;
+  let packZ = 0, holsterR = 0.11, gunInHand = false;
 
   // Animation state. It lives outside the meshes so a new look keeps the current motion.
   let time = 0, phase = 0, carryW = 0;
@@ -631,6 +710,10 @@ export function createCharacter(lookIn) {
   let wasDown = true, jumped = false, airTime = 0, lastVy = 0, runJ = 0, lead = -1, landA = 0, landT = 10;
   let hipY = d.hipStand, hairX = 0, hairZ = 0, tailXL = 0, tailXR = 0;
   const foot = { x: 0, y: 0, pitch: 0 };
+  let gunB = 0, kickB = 0, drawHold = 0, relB = 0;
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), qA = new THREE.Quaternion(), qB = new THREE.Quaternion();
+  const eA = new THREE.Euler(0, 0, 0, 'YXZ');
+  const handR = { x: 0, y: 0, z: 0 }, handL = { x: 0, y: 0, z: 0 };
 
   function layout() {
     hips.position.set(0, hipY, 0);
@@ -676,7 +759,46 @@ export function createCharacter(lookIn) {
     hairPivot.position.set(built.swayPivot[0], built.swayPivot[1], built.swayPivot[2]);
     packZ = d.chestD + built.tf + 0.002;
     pack.position.set(0, -0.14 * d.k, packZ);
+    holsterR = built.holsterR;
+    meshes.gun.add(muzzle);
+    muzzle.position.set(GUN.MUZZLE[0] * d.k, GUN.MUZZLE[1] * d.k, GUN.MUZZLE[2] * d.k);
+    placeGun(gunInHand);
     applyCarry();
+  }
+
+  /** The one pistol mesh moves between the right hand and the thigh holster. */
+  function placeGun(inHand) {
+    gunInHand = inHand;
+    const gun = meshes.gun;
+    if (!gun) return;
+    const parent = inHand ? armR.wrist : legR.hip, hs = d.k * d.hand;
+    if (gun.parent !== parent) parent.add(gun);
+    // Barrel along the fingers, or down the thigh with the flat of the gun against the leg.
+    if (inHand) {
+      gun.position.set(GUN.HAND[0] * hs, GUN.HAND[1] * hs, GUN.HAND[2] * hs);
+      gun.rotation.set(-Math.PI / 2, 0, 0, 'YXZ');
+    } else {
+      gun.position.set(holsterR * Math.cos(GUN.HOLSTER_TURN), GUN.HOLSTER_Y * d.k, holsterR * Math.sin(GUN.HOLSTER_TURN));
+      gun.rotation.set(-Math.PI / 2, -GUN.HOLSTER_TURN, 0, 'YXZ');
+    }
+  }
+
+  /**
+   * Two-bone reach: turns the shoulder and bends the elbow so the wrist lands on (x, y, z), given
+   * relative to the shoulder in chest space, blended over the pose already set by weight w.
+   */
+  function reachArm(arm, x, y, z, w) {
+    if (!(w > 1e-3)) return;
+    const U = d.upper, F = d.fore;
+    const D = clamp(Math.hypot(x, y, z), 0.3 * (U + F), 0.985 * (U + F));
+    const E = Math.PI - Math.acos(clamp((U * U + F * F - D * D) / (2 * U * F), -1, 1));
+    v0.set(0, -U - F * Math.cos(E), -F * Math.sin(E)).normalize();   // the wrist before the shoulder turns
+    v1.set(x, y, z);
+    if (v1.lengthSq() < 1e-8) return;
+    v1.normalize();
+    qA.setFromUnitVectors(v0, v1);
+    arm.shoulder.quaternion.slerp(qA, clamp(w, 0, 1));
+    arm.elbow.rotation.x = lerp(arm.elbow.rotation.x, E, clamp(w, 0, 1));
   }
 
   function applyCarry() {
@@ -815,10 +937,31 @@ export function createCharacter(lookIn) {
     let chPitch = -(0.02 + 0.05 * sp) * m - 0.07 * carryB - 0.14 * crouchB - 0.1 * windB - 0.15 * land01 + 0.012 * breath;
     let chYaw = (yawAmp * 0.5 + lerp(0.08, 0.2, g) * m * ground) * c1 + 0.4 * flinchB * fSide;
     let chRoll = 0.04 * s1 * m * ground - 0.02 * sway;
+    // --- pistol state: up to aim, a kick per shot, a reload, and back to the holster when left alone ---
+    const aimT = level(q.aim), fireT = level(q.fire), reloadP = clamp(num(q.reload, 0), 0, 1);
+    const aimPitch = clamp(num(q.aimPitch, 0), -1.3, 1.3), aimYaw = clamp(num(q.aimYaw, 0), -1.2, 1.2);
+    if (aimT > 0 || fireT > 0 || reloadP > 0) drawHold = GUN.HOLSTER_AFTER; else drawHold = Math.max(0, drawHold - dt);
+    if ((drawHold > 0) !== gunInHand) placeGun(drawHold > 0);
+    gunB = lerp(gunB, aimT, damp(16, dt));
+    if (gunB < 1e-4) gunB = 0;
+    kickB = Math.max(kickB * (1 - damp(13, dt)), fireT);
+    if (kickB < 1e-4) kickB = 0;
+    const able = (1 - swimB) * (1 - deadB);
+    const up = gunB * able;
+    const relT = reloadP > 0 ? smoothstep(0, 0.14, reloadP) * (1 - smoothstep(0.86, 1, reloadP)) : 0;
+    relB = lerp(relB, relT, damp(30, dt));
+    const rel = relB * able;
+    {
+      // A gun arm should not swing with the stride, and the chest covers what the feet have not turned yet.
+      const steady = 1 - 0.8 * up;
+      pelYaw *= 1 - 0.4 * up; spYaw *= steady; chYaw *= steady; chRoll *= steady;
+      spYaw += 0.35 * aimYaw * up; chYaw += 0.45 * aimYaw * up;
+      spPitch += (0.1 * clamp(aimPitch, -0.6, 0.6) + 0.02 * kickB) * up;
+    }
     const u8 = time % 8;
-    const lookYaw = 0.55 * (Math.floor(time / 8) % 2 ? 1 : -1) * smoothstep(5, 5.6, u8) * (1 - smoothstep(6.6, 7.2, u8)) * idle * (1 - crouchB);
-    let headPitch = -(pelPitch + spPitch + chPitch) * 0.75 - 0.2 * flinchB + 0.02 * Math.sin(time * 0.8) * idle;
-    let headYaw = -(pelYaw + spYaw + chYaw) * 0.85 + lookYaw;
+    const lookYaw = 0.55 * (Math.floor(time / 8) % 2 ? 1 : -1) * smoothstep(5, 5.6, u8) * (1 - smoothstep(6.6, 7.2, u8)) * idle * (1 - crouchB) * (1 - up) * (1 - rel);
+    let headPitch = -(pelPitch + spPitch + chPitch) * 0.75 - 0.2 * flinchB + 0.02 * Math.sin(time * 0.8) * idle + 0.6 * aimPitch * up - 0.25 * rel * (1 - up);
+    let headYaw = -(pelYaw + spYaw + chYaw) * 0.85 + lookYaw + 0.85 * aimYaw * up;
 
     const psi = phase;
     pelPitch = lerp(pelPitch, 0, swimB); pelYaw = lerp(pelYaw, 0, swimB); pelRoll = lerp(pelRoll, 0, swimB);
@@ -901,7 +1044,45 @@ export function createCharacter(lookIn) {
       arm.shoulder.rotation.set(X, side * 0.3 * g * m * ground * (1 - swimB), side * Z);
       arm.shoulder.position.y = d.shoulderY + 0.004 * breath * (1 - m);
       arm.elbow.rotation.x = E;
-      arm.wrist.rotation.x = 0.1 + 0.15 * g * m;
+      arm.wrist.rotation.set(0.1 + 0.15 * g * m, 0, 0);
+    }
+
+    // --- pistol arms: reach to where the gun should be, then square the wrist to the aim exactly ---
+    if (up > 1e-3 || rel > 1e-3) {
+      const armLen = d.upper + d.fore;
+      const two = up * (1 - m) * ground;                       // both hands when standing still
+      const pl = aimPitch - (hips.rotation.x + pelPitch + spPitch + chPitch);   // the aim, as the chest sees it
+      const cp = Math.cos(pl), sp2 = Math.sin(pl);
+      const pitchInto = (out, x, y, z) => { out.x = x; out.y = y * cp - z * sp2; out.z = y * sp2 + z * cp; };
+      // right hand: out along the aim from the shoulder, drawn in to the centre line for a two-handed hold
+      const reach = armLen * lerp(GUN.REACH_ONE, GUN.REACH_TWO, two) - GUN.KICK_BACK * kickB * k;
+      const inX = lerp(0.03, -0.13, two) * k;
+      pitchInto(handR, inX, 0.04 * k + 0.012 * kickB, -reach);
+      const rx = -0.1 * k, ry = -0.2 * k, rz = -0.25 * k;      // the reload hold, low in front of the chest
+      const hx = lerp(handR.x, rx, rel), hy = lerp(handR.y, ry, rel), hz = lerp(handR.z, rz, rel);
+      const wR = Math.max(up, rel);
+      reachArm(armR, hx, hy, hz, wR);
+
+      // left hand: supports the grip, or goes gun, belt, gun during a reload
+      const toGun = smoothstep(0.08, 0.25, reloadP) * (1 - smoothstep(0.3, 0.45, reloadP)) + smoothstep(0.55, 0.72, reloadP) * (1 - smoothstep(0.86, 0.98, reloadP));
+      const toBelt = smoothstep(0.3, 0.45, reloadP) * (1 - smoothstep(0.55, 0.72, reloadP));
+      const wSupport = two * (1 - rel), wSwap = rel * clamp(toGun + toBelt, 0, 1), wL = wSupport + wSwap;
+      if (wL > 1e-3) {
+        const across = 2 * d.shoulder;                         // from the left shoulder to the right one
+        pitchInto(handL, across + inX - 0.03 * k, -0.055 * k, -reach + 0.015 * k);
+        const share = toGun + toBelt > 1e-4 ? toGun / (toGun + toBelt) : 1;
+        const sx = lerp(0.03 * k, across + hx - 0.035 * k, share), sy = lerp(-0.4 * k, hy - 0.06 * k, share), sz = lerp(-0.11 * k, hz + 0.03 * k, share);
+        const f = wSwap / wL;
+        reachArm(armL, lerp(handL.x, sx, f), lerp(handL.y, sy, f), lerp(handL.z, sz, f), wL);
+      }
+
+      // The forearm ends up wherever the reach put it; the hand makes up the difference, so the
+      // barrel points along aimPitch and aimYaw whatever the stride and the torso are doing.
+      qB.copy(body.quaternion).multiply(hips.quaternion).multiply(pelvis.quaternion).multiply(spine.quaternion)
+        .multiply(chest.quaternion).multiply(armR.shoulder.quaternion).multiply(armR.elbow.quaternion).invert();
+      eA.set(lerp(aimPitch + GUN.KICK_PITCH * kickB, 0.6, rel) + Math.PI / 2, lerp(aimYaw, 0.5, rel), 0, 'YXZ');
+      qA.setFromEuler(eA);
+      armR.wrist.quaternion.slerp(qB.multiply(qA), wR);
     }
 
     // --- hair and coat tails trail behind the motion and hang towards the ground ---
@@ -933,7 +1114,9 @@ export function createCharacter(lookIn) {
   update(0, {});
 
   return {
-    group, joints,
+    group, joints, muzzle,
+    get aimWeight() { return gunB; },
+    get gunDrawn() { return gunInHand; },
     get look() { return look; },
     get height() { return d.h; },
     setLook, update, setCarry, dispose
