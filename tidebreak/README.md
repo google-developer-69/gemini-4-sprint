@@ -6,6 +6,8 @@ take the island. Loot only counts if you extract.
 
 ## Play
 
+Play it in the browser: https://tidebreak-791207863755.asia-south1.run.app
+
 ```
 cd tidebreak
 python play.py
