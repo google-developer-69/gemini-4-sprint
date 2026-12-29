@@ -1141,3 +1141,27 @@
 .tb-radio-label { display: block; margin-bottom: 4px; }
 .tb-radio-text { margin: 0; font-size: 0.9375rem; line-height: 1.45; overflow-wrap: anywhere; }
 .tb-radio-wait .tb-radio-text { color: var(--tb-dim); font-style: italic; }
+
+/* Short, wide windows (laptops): the result panel goes two columns so the score, the Gemini
+   debrief and the button all fit without scrolling. */
+@media (min-width: 820px) and (max-height: 900px) {
+  .tb-result-panel {
+    width: min(100%, 800px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "head head" "sub sub" "diff diff" "score stats" "break radio" "note note" "btns btns";
+    gap: 10px 24px;
+    align-items: center;
+    justify-items: center;
+    padding: 20px 24px;
+  }
+  .tb-result-panel > .tb-result-head { grid-area: head; }
+  .tb-result-panel > .tb-result-sub { grid-area: sub; }
+  .tb-result-panel > .tb-result-diff { grid-area: diff; }
+  .tb-result-panel > .tb-banked-box { grid-area: score; margin-top: 0; }
+  .tb-result-panel > .tb-stats { grid-area: stats; margin: 0; }
+  .tb-result-panel > .tb-break { grid-area: break; align-self: start; }
+  .tb-result-panel > .tb-radio { grid-area: radio; align-self: start; justify-self: stretch; margin: 0; }
+  .tb-result-panel > .tb-result-note { grid-area: note; }
+  .tb-result-panel > .tb-btn-row { grid-area: btns; }
+}
