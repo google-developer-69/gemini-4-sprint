@@ -7,6 +7,7 @@ import { createInput } from './input.js';
 import { createUI } from './ui.js';
 import { createAudio } from './audio.js';
 import { createCharacter } from './character.js';
+import { createRadio } from './radio.js';
 
 const KEY = { best: 'tidebreak.best', look: 'tidebreak.look', settings: 'tidebreak.settings', difficulty: 'tidebreak.difficulty' };
 const store = {
@@ -27,6 +28,23 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 900);
 const input = createInput(canvas);
 const ui = createUI(document.getElementById('ui'));
 const audio = createAudio();
+const radio = createRadio();
+
+// The Gemini radio operator's debrief sits in the result panel, above the buttons.
+const radioBox = document.createElement('div');
+radioBox.className = 'tb-radio tb-hide';
+radioBox.setAttribute('aria-live', 'polite');
+const radioLabel = document.createElement('span');
+radioLabel.className = 'tb-label tb-radio-label';
+const radioText = document.createElement('p');
+radioText.className = 'tb-radio-text';
+radioBox.append(radioLabel, radioText);
+{
+  const panel = document.querySelector('#ui .tb-result-panel');
+  const buttons = panel && panel.querySelector('.tb-btn-row');
+  if (panel) panel.insertBefore(radioBox, buttons || null);
+}
+let radioAsk = 0; // only the newest request may write into the box
 
 // A new island every day; ?seed=123 pins one.
 const params = new URLSearchParams(location.search);
@@ -148,6 +166,7 @@ function showTitle() {
   camera.fov = settings.fov;
   camera.updateProjectionMatrix();
   if (!runIsFresh()) newRun();
+  radio.prepareBriefing({ seed, difficulty, crates: run.loot.total.count });
   ui.showTitle({
     best: readBest(difficulty.id), difficulty: difficulty.id,
     onStart: startRun, onCustomize: showCustomize, onSettings: () => showSettings('title'),
@@ -170,6 +189,8 @@ function startRun() {
   input.requestLock();
   lockGrace = 1.0;
   ui.showHUD();
+  const brief = radio.briefing(seed, difficulty);
+  if (brief) ui.toast(`Radio: ${brief.text}`);
 }
 
 function showPauseMenu() {
@@ -214,6 +235,28 @@ function finish(outcome) {
     seconds: run.elapsed,
     difficultyLabel: difficulty.label, scoreMult: difficulty.scoreMult, score,
     best: Math.max(previous, score), isBest, onRestart: startRun
+  });
+  showDebrief({
+    outcome, difficulty: difficulty.id, sentries: difficulty.sentries, clock: difficulty.runSeconds,
+    crates: run.loot.total.count, stashedCrates: run.loot.stashed ? run.loot.stashed.count : 0,
+    score, banked: run.banked, lost: run.loot.carried.value, kills: run.enemies.kills,
+    seconds: Math.round(run.elapsed), health: Math.round(Math.max(0, run.player.hp)), best: isBest
+  });
+}
+
+function showDebrief(stats) {
+  const mine = ++radioAsk;
+  radioBox.classList.toggle('tb-hide', radio.available === false);
+  radioBox.classList.add('tb-radio-wait');
+  radioLabel.textContent = 'RADIO';
+  radioText.textContent = 'Waiting for the boat to call in\u2026';
+  radio.debrief(stats).then((reply) => {
+    if (mine !== radioAsk) return;
+    radioBox.classList.remove('tb-radio-wait');
+    radioBox.classList.toggle('tb-hide', !reply);
+    if (!reply) return;
+    radioLabel.textContent = 'RADIO DEBRIEF \u00b7 written by Gemini';
+    radioText.textContent = reply.text;
   });
 }
 

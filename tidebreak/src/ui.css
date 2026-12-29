@@ -1135,3 +1135,9 @@
   .tb .tb-hitmark.tb-go { animation: tb-flash 0.25s linear 1 both !important; animation-duration: 0.25s !important; }
   .tb .tb-cue { animation: none !important; }
 }
+
+/* Gemini radio debrief on the result screen (inserted by main.js). */
+.tb-radio { margin: 4px 0 2px; padding: 10px 14px; border-left: 3px solid var(--tb-tone, var(--tb-accent)); border-radius: 6px; background: rgba(244, 239, 230, 0.06); text-align: left; min-width: 0; }
+.tb-radio-label { display: block; margin-bottom: 4px; }
+.tb-radio-text { margin: 0; font-size: 0.9375rem; line-height: 1.45; overflow-wrap: anywhere; }
+.tb-radio-wait .tb-radio-text { color: var(--tb-dim); font-style: italic; }

@@ -1,4 +1,6 @@
-"""Start a local server for Tidebreak and open it in the browser.  Usage: python play.py [port]"""
+"""Start a local server for Tidebreak and open it in the browser.  Usage: python play.py [port]
+
+Set GEMINI_API_KEY first to hear the Gemini radio operator; without it the game plays the same, minus the radio."""
 
 from __future__ import annotations
 
@@ -12,16 +14,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-class Handler(http.server.SimpleHTTPRequestHandler):
-    extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map,
-                      ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css"}
+from server import Handler  # the game's files plus the Gemini radio endpoint
 
-    def end_headers(self) -> None:
-        self.send_header("Cache-Control", "no-store")
-        super().end_headers()
-
-    def log_message(self, *_args: object) -> None:
-        return
+Handler.quiet = True
 
 
 def free_port(preferred: int) -> int:

@@ -67,6 +67,24 @@ character: body, skin, hair, outfit and colours.
 
 The island is the same for everyone on a given day. Add `?seed=123` to the address for a fixed one.
 
+## Gemini radio operator
+
+The boat has a radio operator written by Gemini. Before a run it gives one line of advice for
+today's island and the chosen difficulty; after a run it debriefs how the run actually went and
+suggests one thing to change.
+
+- The browser posts only numbers and fixed choices (score, kills, time, outcome, difficulty) to
+  `/api/radio`. No free text is sent, so nothing a player types can reach the model.
+- `server.py` builds the prompt and calls Gemini. On Google Cloud it uses Vertex AI as the
+  service's own identity, so there is no key in the code or the page. Locally, set
+  `GEMINI_API_KEY` before `python play.py`.
+- The model is set by `GEMINI_MODEL` (default `gemini-3.5-flash-lite`).
+- Without Gemini the game plays the same and simply shows no radio text.
+
+Deploy to Cloud Run from this folder:
+
+    gcloud run deploy tidebreak --source . --region asia-south1 --allow-unauthenticated
+
 ## How it was built
 
 Swarm style: one coordinator wrote the shared rules in `CONTRACT.md`, then five agents built one
@@ -91,6 +109,8 @@ tests/                  one test file per part, plus tests/run.mjs for the merge
 ```
 
 ## Tests
+
+`python tests/server_test.py` checks the server with a stand-in for Gemini.
 
 ```
 npm install      # only needed for the tests
