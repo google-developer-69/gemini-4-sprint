@@ -9,6 +9,7 @@ import { createAudio } from './audio.js';
 import { createCharacter } from './character.js';
 import { createRadio } from './radio.js';
 import { createPost } from './post.js';
+import { useAvatar, loadAvatar, avatarState } from './avatar.js';
 
 const KEY = { best: 'tidebreak.best', look: 'tidebreak.look', settings: 'tidebreak.settings', difficulty: 'tidebreak.difficulty' };
 const store = {
@@ -68,6 +69,9 @@ let state = 'boot'; // title | customize | settings | playing | paused | result
 let look = normaliseLook(store.get(KEY.look, null));
 let settings = normaliseSettings(store.get(KEY.settings, null));
 let difficulty = difficultyById(store.get(KEY.difficulty, DEFAULT_DIFFICULTY));
+// The realistic body is a download; a character wears the built-in one until it arrives.
+const realistic = () => look.style === 'realistic';
+if (realistic()) loadAvatar();
 let built = { look: null, difficulty: null }; // what the current run was built with
 let preview = null;     // the character shown on the customise screen
 let settingsFrom = 'title';
@@ -158,6 +162,7 @@ function newRun() {
   camera.updateProjectionMatrix();
   run = createRun({ scene, camera, input, seed, look, difficulty, settings });
   built = { look, difficulty };
+  useAvatar(run.player.character, realistic());
   wire(run.bus);
   applySettings();
   lastTick = -1;
@@ -299,13 +304,14 @@ function showCustomize() {
   // The run's own player body stands at the spawn, so it is hidden while the preview is up.
   if (run.player.character) run.player.character.group.visible = false;
   preview = createCharacter(look);
+  useAvatar(preview, realistic());
   preview.group.position.set(spot.x, run.world.heightAt(spot.x, spot.z), spot.z);
   preview.group.rotation.y = Math.PI / 2 + 0.5;
   scene.add(preview.group);
   frameCustomize();
   ui.showCustomize({
     look,
-    onChange(next) { look = normaliseLook(next); preview.setLook(look); store.set(KEY.look, look); audio.play('ui', { volume: 0.5 }); },
+    onChange(next) { look = normaliseLook(next); preview.setLook(look); useAvatar(preview, realistic()); store.set(KEY.look, look); audio.play('ui', { volume: 0.5 }); },
     onDone(next) {
       look = normaliseLook(next);
       store.set(KEY.look, look);
@@ -423,6 +429,6 @@ window.__tidebreak = {
   booted: true,
   get state() { return state; }, get run() { return run; }, get look() { return look; },
   get settings() { return settings; }, get difficulty() { return difficulty; }, get preview() { return preview; },
-  input, renderer, camera, scene, post, startRun, pause, resume
+  input, renderer, camera, scene, post, startRun, pause, resume, avatar: avatarState
 };
 requestAnimationFrame((now) => { last = now; requestAnimationFrame(frame); });

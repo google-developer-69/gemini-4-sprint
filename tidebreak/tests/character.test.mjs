@@ -75,7 +75,7 @@ test('builds every body x hair x outfit inside the budget, facing outwards, with
   for (const body of ids('body')) for (const hair of ids('hair')) for (const outfit of ids('outfit')) {
     const look = { body, hair, outfit, skin: ids('skin')[built % 6], hairColor: ids('hairColor')[built % 6], outfitColor: ids('outfitColor')[(built * 5) % 6] };
     const ch = createCharacter(look);
-    assert.deepEqual(ch.look, look);
+    assert.deepEqual(ch.look, { style: DEFAULT_LOOK.style, ...look });
     ch.setCarry(1);                                        // every pack part showing: the most draw calls
     run(ch, 3, {});
     const s = stats(ch), label = `${body}/${hair}/${outfit}`;
@@ -265,7 +265,7 @@ test('setLook swaps meshes without leaking and keeps the animation going', () =>
     ch.setLook(look);
     watch();
     run(ch, 5, { speed: 6, grounded: true });
-    assert.deepEqual(ch.look, look);
+    assert.deepEqual(ch.look, { style: DEFAULT_LOOK.style, ...look });
     assert.equal(live.size, meshesOf(ch).length, `swap ${i}: old geometries are freed`);
     assert.ok(meshesOf(ch).every((m) => m.material === material), 'the material is reused');
     const key = `${look.hair}/${look.outfit}`, n = countObjects(ch);
@@ -943,7 +943,7 @@ const hasNear = (mesh, c, tol = 1e-4) => {
 const world = (o) => o.getWorldPosition(V3());
 
 test('the default look is the reference character: teal high ponytail, orange cropped polo, harness, olive pack, shorts, wraps, sandals', () => {
-  assert.deepEqual(DEFAULT_LOOK, { body: 'female', skin: 'sand', hair: 'high-ponytail', hairColor: 'teal', outfit: 'runner', outfitColor: 'ember' });
+  assert.deepEqual(DEFAULT_LOOK, { style: 'realistic', body: 'female', skin: 'sand', hair: 'high-ponytail', hairColor: 'teal', outfit: 'runner', outfitColor: 'ember' });
   assert.equal(LOOKS.hair.find((o) => o.id === 'high-ponytail').label, 'High ponytail');
   assert.equal(LOOKS.outfit.find((o) => o.id === 'runner').label, 'Island runner');
   for (const body of ids('body')) {

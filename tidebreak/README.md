@@ -80,6 +80,22 @@ Space is the handbrake, and the mouse still looks around.
 - The boat only moves on water and stops when it runs aground.
 - You cannot shoot, open crates or stash loot from a driver's seat.
 
+## The character
+
+The customise screen has two styles. **Realistic** (the default) is a sculpted, photo-textured,
+motion-captured model: "Female_Adult_04" from the
+[Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox), made by
+Rocketbox Studios and released by Microsoft under the MIT licence (Copyright (c) 2020 Microsoft).
+Details, the list of source files and the licence text are in `vendor/models/`. She is an original
+library character, not a likeness of anyone, and comes as she is: the other rows on the screen do
+not change her. **Custom** is the built-in character made in code, with every row in use.
+
+The model is one 3.6 MB download, fetched when the Realistic style is on. Until it arrives, and
+if it cannot be fetched, the built-in character is shown and the game plays the same. Her idle,
+walk, run, sprint and still crouch are the library's own recorded animations; jumping, swimming,
+driving, crouch-walking, dying and everything done with the pistol copy the built-in character's
+movement onto her skeleton.
+
 ## Graphics quality
 
 High adds ambient occlusion and bloom to tone mapping and anti-aliasing. Medium keeps tone
@@ -116,13 +132,15 @@ src/run.js, main.js     one run of the game; renderer, menus and wiring
 src/world.js            island, tide, sky, dock
 src/player.js, input.js movement, camera, controls
 src/character.js        the customisable person
+src/avatar.js           the realistic model worn over it (browser only)
 src/weapon.js           the pulse pistol
 src/animals.js          gulls, crabs, deer, rabbits, fish, fireflies
 src/enemies.js          sentry drones
 src/loot.js             crates and the extraction point
 src/ui.js, ui.css       menus and in-run display
 src/audio.js            all sound, synthesised in the browser
-vendor/                 three.js r170 (MIT), bundled so the game needs no network
+vendor/                 three.js r170 and add-ons (MIT) and the character model (MIT), bundled
+                        so the game needs nothing from other sites
 tests/                  one test file per part, plus tests/run.mjs for the merged game
 ```
 

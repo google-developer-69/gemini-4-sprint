@@ -483,7 +483,7 @@ await test('customise: one group per LOOKS key, one option per entry, initial lo
   assert.equal(typeof ui.showCustomize, 'function');
   const screen = doc.root.find('tb-custom');
   assert.equal(screen.visible, false);
-  const look = { body: 'male', skin: LOOKS.skin.at(-1).id, hair: LOOKS.hair.at(-1).id, hairColor: LOOKS.hairColor[0].id, outfit: LOOKS.outfit.at(-1).id, outfitColor: LOOKS.outfitColor.at(-1).id };
+  const look = { style: 'custom', body: 'male', skin: LOOKS.skin.at(-1).id, hair: LOOKS.hair.at(-1).id, hairColor: LOOKS.hairColor[0].id, outfit: LOOKS.outfit.at(-1).id, outfitColor: LOOKS.outfitColor.at(-1).id };
   const changes = [];
   ui.showTitle({ best: 0, onStart() {}, onCustomize() {} });
   ui.showCustomize({ look, onChange: (l) => changes.push(l), onDone() {} });
@@ -495,7 +495,7 @@ await test('customise: one group per LOOKS key, one option per entry, initial lo
   const groups = groupsOf(doc);
   assert.deepEqual(groups.map((g) => g.getAttribute('data-key')), LOOK_KEYS);
   const headings = groups.map((g) => g.find('tb-label').textContent);
-  assert.deepEqual(headings, ['Body', 'Skin', 'Hair', 'Hair colour', 'Outfit', 'Outfit colour']);
+  assert.deepEqual(headings, ['Style', 'Body', 'Skin', 'Hair', 'Hair colour', 'Outfit', 'Outfit colour']);
   for (const k of LOOK_KEYS) {
     const g = groupFor(doc, k);
     const opts = optionsOf(g);
@@ -586,6 +586,27 @@ await test('customise: an invalid or missing initial look is normalised', () => 
   ui.showCustomize();
   assert.deepEqual(shownLook(doc), DEFAULT_LOOK);
   optionFor(doc, 'body', otherId('body', DEFAULT_LOOK.body)).click(); // no callbacks given: must not throw
+  ui.dispose();
+});
+
+await test('customise: the Realistic style dims the rows that only shape the built-in body, and Randomise picks Custom', () => {
+  const doc = makeDoc();
+  const ui = createUI(doc.root);
+  const changes = [];
+  ui.showCustomize({ look: { ...DEFAULT_LOOK, style: 'realistic' }, onChange: (l) => changes.push(l), onDone() {} });
+  const idle = () => LOOK_KEYS.filter((k) => groupFor(doc, k).getAttribute('data-idle') === 'true');
+  assert.deepEqual(idle(), LOOK_KEYS.filter((k) => k !== 'style'), 'every row but Style is dimmed');
+  optionFor(doc, 'hairColor', otherId('hairColor', DEFAULT_LOOK.hairColor)).click();
+  assert.equal(changes.length, 1, 'a dimmed row still works: the choice is kept for the Custom style');
+  assert.equal(changes.at(-1).style, 'realistic');
+  optionFor(doc, 'style', 'custom').click();
+  assert.equal(changes.at(-1).style, 'custom');
+  assert.deepEqual(idle(), [], 'nothing is dimmed for the Custom style');
+  optionFor(doc, 'style', 'realistic').click();
+  assert.equal(idle().length, LOOK_KEYS.length - 1);
+  footButton(doc, 'Randomise').click();
+  assert.equal(changes.at(-1).style, 'custom', 'a random look is a look for the built-in body');
+  assert.deepEqual(idle(), []);
   ui.dispose();
 });
 

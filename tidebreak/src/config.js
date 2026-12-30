@@ -70,8 +70,14 @@ export const CSS = {
 
 // ---------------------------------------------------------------------------------------------
 // Character looks. The customise screen lists these; character.js builds from them.
-// A "look" is { body, skin, hair, hairColor, outfit, outfitColor }, each an id from below.
+// A "look" is { style, body, skin, hair, hairColor, outfit, outfitColor }, each an id from below.
+// `style` picks the body that is drawn: 'realistic' is the sculpted, motion-captured model in
+// vendor/models (avatar.js, browser only), 'custom' is the built-in character made from the rest.
 export const LOOKS = {
+  style: [
+    { id: 'realistic', label: 'Realistic' },
+    { id: 'custom', label: 'Custom' }
+  ],
   body: [
     { id: 'male', label: 'Male' },
     { id: 'female', label: 'Female' }
@@ -124,7 +130,7 @@ export const LOOKS = {
 };
 
 export const DEFAULT_LOOK = {
-  body: 'female', skin: 'sand', hair: 'high-ponytail', hairColor: 'teal', outfit: 'runner', outfitColor: 'ember'
+  style: 'realistic', body: 'female', skin: 'sand', hair: 'high-ponytail', hairColor: 'teal', outfit: 'runner', outfitColor: 'ember'
 };
 
 /** Returns a complete, valid look: unknown or missing ids fall back to DEFAULT_LOOK. */

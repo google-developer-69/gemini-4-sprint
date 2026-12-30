@@ -1146,6 +1146,10 @@ const level = (v) => (v === true ? 1 : Number.isFinite(v) ? clamp(v, 0, 1) : 0);
  * The pistol sits in a thigh holster until aim, fire or reload asks for it, and goes back a few
  * seconds after the last of them. `muzzle` is an Object3D at the barrel tip (use its world matrix),
  * `aimWeight` is how far up the gun is (0..1) and `gunDrawn` says whether it is in the hand.
+ *
+ * `setOverlay(overlay | null)` lets another body be drawn in place of the built-in meshes (see
+ * avatar.js). The joints, the pose logic, the pack and the pistol carry on underneath; `overlay`,
+ * `pose` (the last pose passed to update) and `disposed` are there for whoever manages one.
  */
 export function createCharacter(lookIn) {
   let look = normaliseLook(lookIn);
@@ -1179,6 +1183,9 @@ export function createCharacter(lookIn) {
   const muzzle = new THREE.Object3D();
   muzzle.name = 'muzzle';
   let meshes = {};
+  let overlay = null;     // an optional stand-in body (see setOverlay), driven after every update
+  const blend = {};       // the eased blend weights of the last update, handed to the overlay
+  let lastPose = {};
   let packZ = 0, holsterR = 0.11, gunInHand = false, hairMin = -1.3, hairMax = 1.0;
 
   // Animation state. It lives outside the meshes so a new look keeps the current motion.
@@ -1243,8 +1250,38 @@ export function createCharacter(lookIn) {
     holsterR = built.holsterR;
     meshes.gun.add(muzzle);
     muzzle.position.set(GUN.MUZZLE[0] * d.k, GUN.MUZZLE[1] * d.k, GUN.MUZZLE[2] * d.k);
+    pack.quaternion.identity();
+    showMeshes();
     placeGun(gunInHand);
     applyCarry();
+  }
+
+  /** With an overlay on, only the parts it asks to keep (the pack, the pistol) stay drawn. */
+  function showMeshes() {
+    const keep = overlay && Array.isArray(overlay.keep) ? overlay.keep : [];
+    for (const name of Object.keys(meshes)) {
+      if (overlay && !keep.includes(name)) meshes[name].visible = false;
+      else if (!overlay) meshes[name].visible = true;
+    }
+  }
+
+  /**
+   * Hands the drawing of the body to `next` (or back to the built-in meshes with null). An overlay
+   * is `{ keep: [mesh names], update(dt, pose, blend), placeGun(gun, inHand, joint), release() }`;
+   * it is called after every update with the pose and the eased blend weights, and may move the
+   * `pack` joint and re-parent the pistol. If it throws it is dropped and the built-in body returns.
+   */
+  function setOverlay(next) {
+    if (disposed) return false;
+    const old = overlay;
+    overlay = next && typeof next.update === 'function' ? next : null;
+    if (old && old !== overlay && typeof old.release === 'function') { try { old.release(); } catch (e) { /* already gone */ } }
+    pack.position.set(0, -0.175 * d.k, packZ);
+    pack.quaternion.identity();
+    showMeshes();
+    applyCarry();
+    placeGun(gunInHand);
+    return overlay !== null;
   }
 
   /** The one pistol mesh moves between the right hand and the thigh holster. */
@@ -1262,6 +1299,18 @@ export function createCharacter(lookIn) {
       gun.position.set(holsterR * Math.cos(GUN.HOLSTER_TURN), GUN.HOLSTER_Y * d.k, holsterR * Math.sin(GUN.HOLSTER_TURN));
       gun.rotation.set(-Math.PI / 2, -GUN.HOLSTER_TURN, 0, 'YXZ');
     }
+    gun.visible = true;
+    if (overlay && typeof overlay.placeGun === 'function') {
+      try { overlay.placeGun(gun, inHand, parent); } catch (e) { dropOverlay(); }
+    }
+  }
+
+  function dropOverlay() {
+    if (!overlay) return;
+    const old = overlay;
+    overlay = null;
+    setOverlay(null);
+    if (typeof old.release === 'function') { try { old.release(); } catch (e) { /* already gone */ } }
   }
 
   /**
@@ -1330,6 +1379,7 @@ export function createCharacter(lookIn) {
   function update(dtRaw, pose) {
     if (disposed) return;
     const q = pose || {};
+    lastPose = q;
     const dt = clamp(Number.isFinite(dtRaw) ? dtRaw : 0, 0, 0.1);
     time += dt;
     const k = d.k, LL = d.LL;
@@ -1602,6 +1652,13 @@ export function createCharacter(lookIn) {
     hairFront.rotation.set(clamp(0.3 * hairX, -0.4, 0.06) + 0.012 * Math.sin(time * 1.3) * (1 - m), 0, clamp(0.3 * hairZ, -0.15, 0.15));
     tailL.rotation.set(tailXL, 0, -0.04 - 0.05 * m);
     tailR.rotation.set(tailXR, 0, 0.04 + 0.05 * m);
+
+    if (overlay) {
+      blend.move = moveB; blend.run = runB; blend.sprint = sprintB; blend.crouch = crouchB; blend.air = airB;
+      blend.swim = swimB; blend.dead = deadB; blend.seat = seatB; blend.wind = windB; blend.land = land01;
+      blend.gun = up; blend.reload = rel; blend.flinch = flinchB; blend.lean = leanB; blend.hipStand = d.hipStand; blend.k = d.k;
+      try { overlay.update(dt, q, blend); } catch (e) { dropOverlay(); }
+    }
   }
 
   function tailTarget(current, thigh, pelPitch, speed, vy, dt) {
@@ -1611,6 +1668,8 @@ export function createCharacter(lookIn) {
 
   function dispose() {
     if (disposed) return;
+    if (overlay && typeof overlay.release === 'function') { try { overlay.release(); } catch (e) { /* already gone */ } }
+    overlay = null;
     disposed = true;
     clearMeshes();
     material.dispose();
@@ -1629,6 +1688,9 @@ export function createCharacter(lookIn) {
     get gunDrawn() { return gunInHand; },
     get look() { return look; },
     get height() { return d.h; },
-    setLook, update, setCarry, dispose
+    get overlay() { return overlay; },
+    get pose() { return lastPose; },
+    get disposed() { return disposed; },
+    setLook, update, setCarry, setOverlay, dispose
   };
 }

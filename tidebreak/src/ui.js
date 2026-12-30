@@ -135,7 +135,7 @@ const TOUCH_ROWS = [
 ];
 
 // Customise screen: plain-word headings per LOOKS key (an unknown key falls back to its own name).
-const LOOK_HEADINGS = { body: 'Body', skin: 'Skin', hair: 'Hair', hairColor: 'Hair colour', outfit: 'Outfit', outfitColor: 'Outfit colour' };
+const LOOK_HEADINGS = { style: 'Style', body: 'Body', skin: 'Skin', hair: 'Hair', hairColor: 'Hair colour', outfit: 'Outfit', outfitColor: 'Outfit colour' };
 
 // Small hints for the labelled tiles. Purely decorative: a tile whose id has no glyph is a clean text tile.
 const HEAD = '<circle cx="12" cy="13.5" r="5"/>';
@@ -514,7 +514,7 @@ export function createUI(rootElement) {
     groupEl.setAttribute('data-key', lookKey);
     const current = el('span', 'tb-cval', '');
     const opts = el('div', `tb-copts tb-copts-${kind}`);
-    const group = { key: lookKey, list, current, buttons: [] };
+    const group = { key: lookKey, list, current, buttons: [], el: groupEl };
     list.forEach((entry, i) => {
       const b = button(null, `tb-copt tb-copt-${kind}`);
       b.setAttribute('role', 'radio');
@@ -719,7 +719,11 @@ export function createUI(rootElement) {
 
   // ---- customise behaviour ----
   function renderLook() {
+    // The realistic body comes as it is: the rows that shape the built-in one stay usable (they
+    // are kept for the Custom style) but are dimmed while they change nothing on screen.
+    const fixed = look.style === 'realistic';
     for (const g of groups) {
+      if (g.key !== 'style') setAttr(`cd:${g.key}`, g.el, 'data-idle', fixed ? 'true' : 'false');
       let label = '';
       g.list.forEach((entry, i) => {
         const on = entry.id === look[g.key];
@@ -745,8 +749,9 @@ export function createUI(rootElement) {
     const pick = (g) => g.list[Math.floor(Math.random() * g.list.length) % g.list.length].id;
     const next = { ...look };
     for (const g of groups) next[g.key] = pick(g);
+    if (LOOKS.style) next.style = 'custom';              // a random look is a look for the built-in body
     if (groups.every((g) => next[g.key] === look[g.key])) {
-      const g = groups.find((x) => x.list.length > 1);
+      const g = groups.find((x) => x.list.length > 1 && x.key !== 'style');
       if (g) next[g.key] = g.list[(g.list.findIndex((o) => o.id === look[g.key]) + 1) % g.list.length].id;
     }
     changed(normaliseLook(next));

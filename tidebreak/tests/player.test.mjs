@@ -453,7 +453,7 @@ test('look is optional, honoured, and can be changed while playing', () => {
   assert.deepEqual(plain.player.character.look, DEFAULT_LOOK, 'no look means the default look');
   const wanted = { body: 'male', skin: 'umber', hair: 'mohawk', hairColor: 'teal', outfit: 'drifter', outfitColor: 'slate' };
   const env = make(flat, wanted);
-  assert.deepEqual(env.player.character.look, wanted);
+  assert.deepEqual(env.player.character.look, { style: DEFAULT_LOOK.style, ...wanted });
   const names = (e) => { const n = []; e.ctx.scene.traverse((o) => { if (o.isMesh) n.push(o.name); }); return n.sort().join(); };
   assert.notEqual(names(env), names(plain), 'a drifter has coat tails the explorer does not');
   assert.ok(names(env).includes('tailL') && !names(plain).includes('tailL'));
