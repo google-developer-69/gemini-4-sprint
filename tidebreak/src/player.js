@@ -1,7 +1,7 @@
 // The player: movement, collision, third-person camera, and the pose that drives its character.
 // Runs headless (no window or document) so the merge test can step it in Node.
 import * as THREE from 'three';
-import { CFG, WEAPON, SETTINGS } from './config.js';
+import { CFG, WEAPON, SETTINGS, VEHICLES } from './config.js';
 import { clamp, lerp, damp, angleDelta, resolveCircles } from './util.js';
 import { createCharacter, strideLength } from './character.js';
 
@@ -42,6 +42,14 @@ const RECOIL_CALM = 0.25;                 // share of the kick kept when camera 
 const CLEAR_SHOULDER = 0.33;              // while aiming, hide the body if the crosshair would cross it
 const AIM_CROUCH_FACTOR = 0.8;             // a crouch is already slow: aiming costs it less
 
+// Driving. Distances per vehicle kind are in VEHICLES; these shape the chase camera around them.
+const DRIVE_EYE = 1.35;                   // the camera pivots this far above the cabin floor
+const DRIVE_RISE = 0.9;                   // and sits this much higher than on foot, centred, no shoulder
+const DRIVE_EASE = 5;                     // 1/s: how fast the camera pulls back and returns
+const DRIVE_FOLLOW_DELAY = 1.2;           // seconds without look input before the camera swings behind
+const DRIVE_FOLLOW_RATE = 2.4;            // 1/s
+const DRIVE_FOV_KICK = 0.75;              // share of the sprint kick shown at a vehicle's top speed
+
 export function createPlayer({ scene, camera, world, input, bus, look, difficulty }) {
   const character = createCharacter(look);
   scene.add(character.group);
@@ -72,9 +80,11 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
     aiming: false,
     lookScale: 1,
     reloadProgress: 0,
+    // The vehicle being driven, or null. Set through mount() and dismount() by vehicles.js.
+    driving: null,
     character,
     setLook(next) { character.setLook(next); },
-    update, damage, heal, addRecoil, nudgeAim, setOptions, setFiring, dispose
+    update, damage, heal, addRecoil, nudgeAim, setOptions, setFiring, mount, dismount, dispose
   };
   const carrySlow = difficulty && Number.isFinite(difficulty.carrySlow) ? clamp(difficulty.carrySlow, 0, 0.95) : P.MAX_CARRY_SLOW;
 
@@ -95,6 +105,7 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
   const pivot = new THREE.Vector3();
   const camGoal = new THREE.Vector3();
   let camReady = false, camFrac = 1, eyeH = EYE_STAND, disposed = false;
+  let driveB = 0, driveDist = CAM_DIST, driveKick = 0, lookIdle = 0;
 
   /** Unit uphill direction at (x, z) into grad. Returns false on flat ground. */
   function uphill(x, z) {
@@ -178,7 +189,7 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
     const ldx = Number.isFinite(input.lookDX) ? input.lookDX : 0;
     const ldy = Number.isFinite(input.lookDY) ? input.lookDY : 0;
     // Aim-assist friction is good for one frame; a zoomed view turns proportionally slower.
-    const aimNow = alive && !!player.aiming && !player.swimming;
+    const aimNow = alive && !!player.aiming && !player.swimming && !player.driving;
     aimB = lerp(aimB, aimNow ? 1 : 0, damp(AIM_EASE, dt));
     if (aimB < 1e-4) aimB = 0;
     const lookMul = clamp(Number.isFinite(player.lookScale) ? player.lookScale : 1, 0, 1) * lerp(1, aimFov() / baseFov, aimB);
@@ -194,6 +205,7 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
     }
     if (fireFace > 0) fireFace = Math.max(0, fireFace - dt);
     const facingCamera = aimNow || (fireFace > 0 && alive && !player.swimming);
+    if (player.driving) { driveUpdate(dt, alive, ldx, ldy); return; }
     const sinY = Math.sin(player.camYaw), cosY = Math.cos(player.camYaw);
 
     // --- wish direction, camera-relative ---
@@ -392,12 +404,89 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
     updateCamera(dt, sprintEff, walkEff, hSpeed);
   }
 
+  /** A frame in the driver's seat: no locomotion of its own, the vehicle carries the player. */
+  function driveUpdate(dt, alive, ldx, ldy) {
+    const v = player.driving;
+    const K = v.kind === 'boat' ? VEHICLES.BOAT : VEHICLES.CAR;
+    const seat = v.seat || v.position;
+    const vyaw = Number.isFinite(v.yaw) ? v.yaw : player.yaw;
+    const speed = Number.isFinite(v.speed) ? v.speed : 0;
+    const frac = clamp(Math.abs(speed) / K.MAX_SPEED, 0, 1);
+    if (seat && Number.isFinite(seat.x + seat.y + seat.z)) position.copy(seat);
+    velocity.set(-Math.sin(vyaw) * speed, 0, -Math.cos(vyaw) * speed);
+    yawRate = angleDelta(player.yaw, vyaw) / dt;
+    player.yaw = vyaw;
+    player.crouching = false; player.sprinting = false; player.swimming = false; player.grounded = true;
+    // Dry in the boat. In the buggy the water is as deep as it is around the buggy.
+    player.waterDepth = v.kind === 'boat' ? 0 : Math.max(0, world.seaLevel - H(position.x, position.z));
+    inWater = false; sliding = false;
+    windup = 0; jumpBuffer = 0; coyote = 0;
+
+    regenDelay -= dt;
+    if (regenDelay <= 0) player.stamina = Math.min(1, player.stamina + P.STAMINA_REGEN * dt);
+    if (player.stamina >= EXHAUST_RECOVER) exhausted = false;
+
+    // As loud as the vehicle says it is (silent when stalled), or its kind's noise by speed.
+    const noiseTarget = Number.isFinite(v.noise) ? v.noise : (v.stalled ? 0 : K.NOISE * (0.3 + 0.7 * frac));
+    player.noise = clamp(lerp(player.noise, noiseTarget, damp(12, dt)), 0, 1);
+    if (fireNoise > 0) fireNoise -= dt;
+
+    // Mouse look orbits freely; left alone while moving, the camera swings back behind the vehicle.
+    lookIdle = Math.abs(ldx) + Math.abs(ldy) > 1e-5 ? 0 : lookIdle + dt;
+    if (alive && lookIdle > DRIVE_FOLLOW_DELAY && Math.abs(speed) > 1.5) {
+      player.camYaw += angleDelta(player.camYaw, vyaw) * damp(DRIVE_FOLLOW_RATE, dt);
+    }
+    driveDist = Number.isFinite(v.cameraDistance) ? v.cameraDistance : K.CAMERA_DISTANCE;
+    driveKick = frac * DRIVE_FOV_KICK;
+
+    stepOffset = 0;
+    if (flinch > 0) flinch = Math.max(0, flinch - dt);
+    animate(dt, 0, P.WALK, P.SPRINT, clamp(player.carryWeight || 0, 0, 1), alive, strideLength(0), false);
+    updateCamera(dt, P.SPRINT, P.WALK, 0);
+  }
+
+  /** Take the driver's seat of `vehicle` ({ kind, position, yaw, speed, seat?, noise?, pitch?, roll? }). */
+  function mount(vehicle) {
+    if (disposed || !vehicle || player.hp <= 0) return false;
+    player.driving = vehicle;
+    player.aiming = false;
+    windup = 0; jumpBuffer = 0; coyote = 0; sliding = false; stepOffset = 0; lookIdle = 0; inWater = false;
+    velocity.set(0, 0, 0);
+    player.crouching = false; player.sprinting = false; player.swimming = false; player.grounded = true;
+    character.group.rotation.order = 'YXZ';
+    const seat = vehicle.seat || vehicle.position;
+    if (seat && Number.isFinite(seat.x + seat.y + seat.z)) position.copy(seat);
+    return true;
+  }
+
+  /** Leave the vehicle and stand (or float) at (x, z). Does nothing when not driving. */
+  function dismount(x, z) {
+    const v = player.driving;
+    if (disposed || !v) return;
+    player.driving = null;
+    driveKick = 0;
+    character.group.rotation.x = 0; character.group.rotation.z = 0;
+    const nx = Number.isFinite(x) ? x : position.x, nz = Number.isFinite(z) ? z : position.z;
+    const gh = H(nx, nz), depth = Math.max(0, world.seaLevel - gh), deep = depth > CFG.SWIM_DEPTH;
+    position.set(nx, deep ? Math.max(gh, world.seaLevel - FLOAT_DEPTH) : gh, nz);
+    velocity.set(0, 0, 0);
+    player.swimming = deep; player.grounded = !deep; player.waterDepth = depth;
+    stepOffset = 0;
+    if (Number.isFinite(v.yaw)) player.yaw = v.yaw;
+  }
+
   function aimFov() { return baseFov * (WEAPON.AIM_FOV / SETTINGS.fov.default); }
 
   function animate(dt, hSpeed, walkEff, sprintEff, carry, alive, stride, gunUp) {
     packW = lerp(packW, carry, damp(6, dt));
     character.group.position.set(position.x, position.y + stepOffset, position.z);
     character.group.rotation.y = player.yaw;
+    const drive = player.driving;
+    if (drive) {
+      // Lean with the vehicle (its rotation.x and rotation.z in 'YXZ' order).
+      character.group.rotation.x = Number.isFinite(drive.pitch) ? drive.pitch : 0;
+      character.group.rotation.z = Number.isFinite(drive.roll) ? drive.roll : 0;
+    }
     character.setCarry(packW);
     pose.speed = hSpeed;
     pose.phase = phase;
@@ -419,6 +508,9 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
     pose.aimYaw = gunUp ? angleDelta(player.yaw, player.camYaw + recoilY) : 0;
     pose.fire = firePulse;
     pose.reload = Number.isFinite(player.reloadProgress) ? player.reloadProgress : 0;
+    // Seated at the wheel or tiller; `steer` is -1..1 (positive = right) for the hands.
+    pose.seated = drive ? 1 : 0;
+    pose.steer = drive && Number.isFinite(drive.steer) ? drive.steer : 0;
     firePulse = 0;
     character.update(dt, pose);
   }
@@ -453,7 +545,7 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
   }
 
   function updateCamera(dt, sprintEff, walkEff, hSpeed) {
-    const eyeTarget = player.swimming ? EYE_SWIM : player.crouching ? EYE_CROUCH : EYE_STAND;
+    const eyeTarget = player.driving ? DRIVE_EYE : player.swimming ? EYE_SWIM : player.crouching ? EYE_CROUCH : EYE_STAND;
     const tx = position.x, tz = position.z;
     if (!camReady || Math.hypot(pivot.x - tx, pivot.z - tz) > 6) {
       eyeH = eyeTarget;
@@ -471,7 +563,12 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
 
     const yaw = player.camYaw + recoilY, pitch = clamp(player.camPitch + recoilP, PITCH_MIN, PITCH_MAX + RECOIL_MAX);
     const sinY = Math.sin(yaw), cosY = Math.cos(yaw), sinP = Math.sin(pitch), cosP = Math.cos(pitch);
-    const dist = lerp(CAM_DIST, AIM_DIST, aimB), shoulder = lerp(CAM_SHOULDER, AIM_SHOULDER, aimB), rise = lerp(CAM_RISE, AIM_RISE, aimB);
+    // Driving pulls the camera back to the vehicle's chase distance, centred behind it.
+    driveB = lerp(driveB, player.driving ? 1 : 0, damp(DRIVE_EASE, dt));
+    if (driveB < 1e-4) driveB = 0;
+    const dist = lerp(lerp(CAM_DIST, AIM_DIST, aimB), driveDist, driveB);
+    const shoulder = lerp(lerp(CAM_SHOULDER, AIM_SHOULDER, aimB), 0, driveB);
+    const rise = lerp(lerp(CAM_RISE, AIM_RISE, aimB), DRIVE_RISE, driveB);
     camGoal.set(
       pivot.x + cosY * shoulder + sinY * cosP * dist,
       pivot.y + rise - sinP * dist,
@@ -495,7 +592,7 @@ export function createPlayer({ scene, camera, world, input, bus, look, difficult
     // must also stay clear of the crosshair, which a camera squeezed against a wall cannot promise.
     character.group.visible = camFrac * dist > 0.9 && (aimB < 0.5 || camFrac * shoulder > CLEAR_SHOULDER);
 
-    const kick = player.sprinting ? clamp((hSpeed - walkEff) / Math.max(0.01, sprintEff - walkEff), 0, 1) : 0;
+    const kick = player.driving ? driveKick : player.sprinting ? clamp((hSpeed - walkEff) / Math.max(0.01, sprintEff - walkEff), 0, 1) : 0;
     const want = lerp(baseFov + FOV_KICK * kick, aimFov(), aimB);
     const fov = lerp(camera.fov, want, damp(aimB > 0.02 ? AIM_EASE : 6, dt));
     if (Math.abs(fov - camera.fov) > 0.005) { camera.fov = fov; camera.updateProjectionMatrix(); }

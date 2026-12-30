@@ -9,6 +9,7 @@ import { createEnemies } from './enemies.js';
 import { createLoot } from './loot.js';
 import { createAnimals } from './animals.js';
 import { createWeapon } from './weapon.js';
+import { createVehicles } from './vehicles.js';
 
 const DROWN_TICK = 0.5;
 const KILL_SCORE = 50;
@@ -24,14 +25,18 @@ export function createRun({ scene, camera, input, seed, look, difficulty, settin
   const loot = createLoot({ scene, world, rng, bus, difficulty: level });
   const animals = createAnimals({ scene, world, rng, bus }); // cosmetic: never affects the run
   const weapon = createWeapon({ scene, camera, world, player, enemies, input, bus, difficulty: level });
+  const vehicles = createVehicles({ scene, world, rng, bus, difficulty: level, enemies });
+  // Loot cannot be opened, stashed or left with from a driver's seat.
+  const noHands = Object.create(input, { interact: { value: false } });
   const forward = new THREE.Vector3();
   const markerPool = [];
   const markerView = [];
   let drownClock = 0;
+  let driveClock = 0;
   let lastHurtBy = 'sentry';
 
   const run = {
-    seed, bus, world, player, enemies, loot, animals, weapon,
+    seed, bus, world, player, enemies, loot, animals, weapon, vehicles,
     difficulty: level,
     elapsed: 0,
     emp: CFG.EMP.CHARGES,
@@ -58,10 +63,13 @@ export function createRun({ scene, camera, input, seed, look, difficulty, settin
       run.elapsed += dt;
       const t01 = run.t01;
       world.update(dt, t01);
+      vehicles.update(dt, player, input, t01);
       player.update(dt);
-      weapon.update(dt);
+      const driving = Boolean(player.driving);
+      driveClock = driving ? driveClock + dt : 0;
+      if (!driving) weapon.update(dt);
       enemies.update(dt, player, t01);
-      loot.update(dt, player, input, t01);
+      loot.update(dt, player, driving ? noHands : input, t01);
       animals.update(dt, player, t01);
 
       if (input.empPressed && run.emp > 0) {
@@ -114,7 +122,10 @@ export function createRun({ scene, camera, input, seed, look, difficulty, settin
         timeLeft: run.timeLeft, t01: run.t01,
         hp: player.hp, maxHp: CFG.PLAYER.MAX_HP, stamina: player.stamina,
         value: loot.carried.value, count: loot.carried.count, weight: loot.carried.weight,
-        alert: enemies.alertLevel, prompt: loot.prompt, extractProgress: loot.extractProgress,
+        alert: enemies.alertLevel,
+        // The way out of a vehicle is shown for a few seconds, not for the whole drive.
+        prompt: player.driving ? (driveClock < 4 ? vehicles.prompt : null) : (loot.prompt || vehicles.prompt),
+        driving: player.driving ? player.driving.kind : null, extractProgress: loot.extractProgress,
         empCharges: run.emp,
         bearing: angleDelta(look0, heading(dx, dz)),
         distance: Math.hypot(dx, dz),
@@ -129,7 +140,7 @@ export function createRun({ scene, camera, input, seed, look, difficulty, settin
     },
 
     dispose() {
-      weapon.dispose(); animals.dispose(); loot.dispose(); enemies.dispose(); player.dispose(); world.dispose();
+      weapon.dispose(); vehicles.dispose(); animals.dispose(); loot.dispose(); enemies.dispose(); player.dispose(); world.dispose();
       bus.clear();
     }
   };

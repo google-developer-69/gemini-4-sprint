@@ -1,7 +1,7 @@
 // Player and input tests. Run from the tidebreak folder: node tests/player.test.mjs
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CFG, WEAPON, SETTINGS, DEFAULT_LOOK, normaliseLook, difficultyById } from '../src/config.js';
+import { CFG, WEAPON, SETTINGS, VEHICLES, DEFAULT_LOOK, normaliseLook, difficultyById } from '../src/config.js';
 import { mulberry32 } from '../src/util.js';
 import { createPlayer } from '../src/player.js';
 import * as inputModule from '../src/input.js';
@@ -799,6 +799,153 @@ test('difficulty.carrySlow replaces MAX_CARRY_SLOW when a difficulty is given', 
   near(hSpeed(odd.player), P.WALK * (1 - P.MAX_CARRY_SLOW), 0.05, 'a bad value falls back');
 });
 
+// ---------- driving ----------
+/** A stand-in for a vehicles.js list entry. */
+const fakeVehicle = (kind, x, y, z, yaw = 0) => ({
+  kind, position: new THREE.Vector3(x, y, z), seat: new THREE.Vector3(x, y + 0.4, z), yaw, speed: 0, stalled: false, steer: 0, pitch: 0, roll: 0
+});
+
+test('mount: the player rides in the seat, sits, does not walk, and the camera pulls back', () => {
+  const env = make(flat);
+  const { player, input, camera, events } = env;
+  let pose = null;
+  const draw = player.character.update;
+  player.character.update = (dt, p) => { pose = p; return draw.call(player.character, dt, p); };
+  step(env, 30);
+  assert.equal(player.driving, null, 'on foot by default');
+  assert.equal(pose.seated, 0);
+  const onFoot = Math.hypot(camera.position.x - player.position.x, camera.position.z - player.position.z);
+
+  const car = fakeVehicle('car', 8, 0, -3, 0.6);
+  assert.equal(player.mount(car), true);
+  assert.equal(player.driving, car);
+  near(player.position.distanceTo(car.seat), 0, 0, 'in the seat at once');
+  input.move.z = 1; input.move.x = 0.5; input.sprint = true; input.crouch = true; input.jumpPressed = true;
+  const before = events.length;
+  step(env, 120, DT, (i) => {
+    // The vehicle moves itself; the player only follows.
+    car.speed = 12; car.steer = 0.5; car.pitch = 0.1; car.roll = -0.05;
+    car.position.x += -Math.sin(car.yaw) * car.speed * DT; car.position.z += -Math.cos(car.yaw) * car.speed * DT;
+    car.seat.set(car.position.x, car.position.y + 0.4, car.position.z);
+    if (i === 60) input.jumpPressed = true;
+  });
+  near(player.position.distanceTo(car.seat), 0, 1e-9, 'kept at the seat');
+  near(player.yaw, car.yaw, 1e-9, 'facing the vehicle heading');
+  near(hSpeed(player), 12, 1e-6, 'velocity is the vehicle velocity');
+  assert.deepEqual([player.crouching, player.sprinting, player.swimming, player.grounded], [false, false, false, true]);
+  assert.equal(events.slice(before).filter((e) => e.name === 'step' || e.name === 'jump' || e.name === 'land').length, 0, 'no footsteps or jumps from the seat');
+  near(player.stamina, 1, 1e-9, 'sitting costs no stamina');
+  assert.equal(pose.seated, 1, 'pose.seated = 1 while driving');
+  assert.equal(pose.steer, 0.5, 'and the steering is passed on for the hands');
+  assert.deepEqual([pose.crouch, pose.swim, pose.aim], [false, false, 0]);
+  near(player.character.group.position.distanceTo(car.seat), 0, 1e-9, 'the body is drawn in the seat');
+  near(player.character.group.rotation.y, car.yaw, 1e-9, 'turned with the vehicle');
+  near(player.character.group.rotation.x, 0.1, 1e-9, 'pitched with it');
+  near(player.character.group.rotation.z, -0.05, 1e-9, 'and rolled with it');
+  const k = (0.3 + 0.7 * (12 / VEHICLES.CAR.MAX_SPEED)) * VEHICLES.CAR.NOISE;
+  near(player.noise, k, 0.02, 'engine noise by speed when the vehicle gives none');
+  car.noise = 0.9;
+  step(env, 60);
+  near(player.noise, 0.9, 0.01, 'or the noise the vehicle reports');
+  car.speed = 0;
+  step(env, 240);
+  // Left alone while it was moving, the camera came round behind the vehicle; measure the pull-back along that.
+  const fx = -Math.sin(car.yaw), fz = -Math.cos(car.yaw);
+  const back = (camera.position.x - player.position.x) * -fx + (camera.position.z - player.position.z) * -fz;
+  assert.ok(back > onFoot * 1.5, `the camera is further back than on foot: ${back} from ${onFoot}`);
+  near(back, VEHICLES.CAR.CAMERA_DISTANCE * Math.cos(player.camPitch), 0.2, 'at the buggy\'s CAMERA_DISTANCE');
+  near(angle(player.camYaw, car.yaw), 0, 0.05, 'behind the vehicle');
+  car.cameraDistance = 6;
+  step(env, 120);
+  near(Math.hypot(camera.position.x - player.position.x, camera.position.z - player.position.z), 6 * Math.cos(player.camPitch), 0.2, 'a vehicle may name its own distance');
+
+  // Aiming is off in the seat, even if the weapon left the flag up.
+  player.aiming = true;
+  step(env, 60);
+  assert.ok(camera.fov > 58, 'no aim zoom while driving');
+  player.aiming = false;
+
+  // Damage and death work as on foot.
+  player.damage(40, 0, 0);
+  assert.equal(player.hp, P.MAX_HP - 40);
+  step(env, 5);
+  near(player.position.distanceTo(car.seat), 0, 1e-9, 'a hit does not move the driver');
+  player.damage(1000, 0, 0);
+  assert.equal(player.alive, false);
+  step(env, 30);
+  assert.equal(pose.dead, true);
+  assert.equal(player.driving, car, 'still in the seat');
+  const dead = make(flat);
+  dead.player.hp = 0;
+  assert.equal(dead.player.mount(fakeVehicle('car', 0, 0, 0)), false, 'the dead cannot mount');
+  assert.equal(dead.player.driving, null);
+  assert.equal(make(flat).player.mount(null), false);
+});
+
+test('dismount: back on foot at the given spot, camera and body as before; into deep water it swims', () => {
+  const env = make(flat);
+  const { player, input, camera } = env;
+  step(env, 60);
+  const onFoot = Math.hypot(camera.position.x - player.position.x, camera.position.z - player.position.z);
+  const car = fakeVehicle('car', 5, 0, 5, 1.0);
+  car.pitch = 0.2; car.roll = 0.1;
+  player.mount(car);
+  step(env, 120);
+  player.dismount(3, 5);
+  assert.equal(player.driving, null);
+  assert.deepEqual(player.position.toArray(), [3, 0, 5]);
+  near(hSpeed(player), 0, 0, 'at rest');
+  assert.deepEqual([player.grounded, player.swimming], [true, false]);
+  step(env, 1);
+  assert.deepEqual([player.character.group.rotation.x, player.character.group.rotation.z], [0, 0], 'upright again');
+  input.move.z = 1;
+  step(env, 120);
+  near(hSpeed(player), P.WALK, 0.05, 'walks normally');
+  input.move.z = 0;
+  step(env, 240);
+  near(Math.hypot(camera.position.x - player.position.x, camera.position.z - player.position.z), onFoot, 0.05, 'the camera eases back to the on-foot distance');
+  near(camera.fov, 60, 0.1, 'and the field of view settles');
+  const here = player.position.toArray();
+  player.dismount(9, 9);
+  assert.deepEqual(player.position.toArray(), here, 'dismount without a vehicle does nothing');
+
+  // In the boat: dry and not swimming whatever the sea does; over the side into deep water: swimming.
+  const sea = make({ ...flat, heightAt: () => -6 });
+  step(sea, 60);
+  assert.equal(sea.player.swimming, true);
+  assert.ok(sea.player.waterDepth > 5);
+  const boat = fakeVehicle('boat', 0, 0, 0);
+  boat.seat.set(0, 0.06, 0);
+  sea.player.mount(boat);
+  step(sea, 60);
+  assert.equal(sea.player.swimming, false, 'not swimming in the boat');
+  assert.equal(sea.player.waterDepth, 0, 'waterDepth is 0 in the boat');
+  near(sea.player.noise, 0.3 * VEHICLES.BOAT.NOISE, 0.02, 'an idling boat is quiet');
+  assert.equal(sea.events.filter((e) => e.name === 'splash').length, 0, 'no splash from sitting in a boat');
+  boat.speed = VEHICLES.BOAT.MAX_SPEED;
+  step(sea, 240);
+  near(sea.player.noise, VEHICLES.BOAT.NOISE, 0.02, 'flat out it is medium loud');
+  const fov = sea.camera.fov;
+  assert.ok(fov > 60.5, 'a little speed kick in the view');
+  near(Math.hypot(sea.camera.position.x, sea.camera.position.z), VEHICLES.BOAT.CAMERA_DISTANCE * Math.cos(sea.player.camPitch), 0.25, 'boat chase distance');
+  boat.stalled = true; boat.speed = 0;
+  step(sea, 60);
+  assert.ok(sea.player.noise < 0.02, 'a dead engine is silent');
+  sea.player.dismount(2, 0);
+  assert.equal(sea.player.swimming, true);
+  assert.equal(sea.player.grounded, false);
+  assert.ok(sea.player.position.y < 0 && sea.player.position.y > -1.5, 'afloat at the surface, not on the sea bed');
+  step(sea, 60);
+  assert.equal(sea.player.swimming, true);
+  assert.ok(sea.player.waterDepth > 5);
+  // In the buggy the water counts: it can drown its driver.
+  const wet = make({ ...flat, heightAt: () => -3 });
+  wet.player.mount(fakeVehicle('car', 0, -3, 0));
+  step(wet, 10);
+  near(wet.player.waterDepth, 3, 1e-9, 'waterDepth in a sunk buggy');
+  assert.equal(wet.player.swimming, false);
+});
+
 // ---------- input.js against a minimal fake DOM ----------
 function fakeDom() {
   class Target {
@@ -922,7 +1069,7 @@ test('input.js: touch stick, look drag, buttons, dispose removes elements', () =
     const overlay = dom.parent.children[1];
     assert.equal(overlay.style.display, 'block');
     const buttons = overlay.children.filter((c) => c.attrs.role === 'button');
-    assert.equal(buttons.length, 8);
+    assert.equal(buttons.length, 9);
     for (const b of buttons) {
       const px = Number(/width:(\d+)px/.exec(b.style.cssText)[1]);
       assert.ok(px >= 56, 'buttons are at least 56 px');
@@ -1077,6 +1224,67 @@ test('input.js: fire, aim, reload, the capturing click, sensitivity, invert and 
     assert.deepEqual(idle(), [false, false, false, false]);
     input.setEnabled(true);
     assert.deepEqual(idle(), [false, false, false, false], 'and nothing carries over');
+    input.dispose();
+    assert.equal(dom.win.listenerCount + dom.doc.listenerCount + dom.canvas.listenerCount, 0, 'every listener removed');
+  } finally { delete globalThis.window; delete globalThis.document; }
+});
+
+test('input.js: F enters and leaves vehicles (enterPressed, enter), Space is also a held jump', () => {
+  const dom = fakeDom();
+  globalThis.window = dom.win; globalThis.document = dom.doc;
+  try {
+    const input = inputModule.createInput(dom.canvas);
+    const key = (code, extra) => dom.win.fire('keydown', { code, ...extra });
+    assert.deepEqual([input.enter, input.enterPressed, input.jump], [false, false, false]);
+    assert.equal(key('KeyF').prevented, true, 'F is a game key');
+    assert.deepEqual([input.enter, input.enterPressed], [true, true]);
+    assert.equal(input.interact, false, 'F is not the interact key');
+    input.endFrame();
+    assert.deepEqual([input.enter, input.enterPressed], [true, false], 'held, but pressed is one frame');
+    key('KeyF', { repeat: true });
+    assert.equal(input.enterPressed, false, 'key repeat is not a new press');
+    dom.win.fire('keyup', { code: 'KeyF' });
+    assert.equal(input.enter, false);
+    key('KeyF'); dom.win.fire('keyup', { code: 'KeyF' });
+    assert.deepEqual([input.enter, input.enterPressed], [false, true], 'a tap inside one frame still counts');
+    input.endFrame();
+
+    key('Space');
+    assert.deepEqual([input.jump, input.jumpPressed], [true, true]);
+    input.endFrame();
+    assert.deepEqual([input.jump, input.jumpPressed], [true, false], 'Space held is the handbrake');
+    dom.win.fire('keyup', { code: 'Space' });
+    assert.equal(input.jump, false);
+
+    key('KeyF'); key('Space');
+    dom.win.fire('blur');
+    assert.deepEqual([input.enter, input.enterPressed, input.jump], [false, false, false], 'blur clears them');
+    key('KeyF'); key('Space');
+    input.setEnabled(false);
+    assert.deepEqual([input.enter, input.enterPressed, input.jump, input.jumpPressed], [false, false, false, false], 'idle in menus');
+    key('KeyF');
+    assert.equal(input.enterPressed, false);
+    input.setEnabled(true);
+    assert.deepEqual([input.enter, input.enterPressed, input.jump], [false, false, false], 'nothing carries over');
+
+    // Touch: a DRIVE button, and JUMP is held while the thumb is down.
+    dom.win.fire('touchstart', { changedTouches: [{ identifier: 1, clientX: 100, clientY: 300, target: dom.canvas }] });
+    dom.win.fire('touchend', { changedTouches: [{ identifier: 1, clientX: 100, clientY: 300, target: dom.canvas }] });
+    const buttons = dom.parent.children[1].children.filter((c) => c.attrs.role === 'button');
+    const by = (label) => buttons.find((b) => b.textContent === label);
+    assert.ok(by('DRIVE'), 'a DRIVE button on touch devices');
+    assert.ok(Number(/width:(\d+)px/.exec(by('DRIVE').style.cssText)[1]) >= 56);
+    by('DRIVE').fire('touchstart');
+    assert.deepEqual([input.enter, input.enterPressed], [true, true]);
+    input.endFrame();
+    assert.deepEqual([input.enter, input.enterPressed], [true, false]);
+    by('DRIVE').fire('touchend');
+    assert.equal(input.enter, false);
+    by('JUMP').fire('touchstart');
+    input.endFrame();
+    assert.deepEqual([input.jump, input.jumpPressed], [true, false]);
+    by('JUMP').fire('touchend');
+    assert.equal(input.jump, false);
     input.dispose();
     assert.equal(dom.win.listenerCount + dom.doc.listenerCount + dom.canvas.listenerCount, 0, 'every listener removed');
   } finally { delete globalThis.window; delete globalThis.document; }

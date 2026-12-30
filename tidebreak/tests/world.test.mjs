@@ -1,5 +1,6 @@
 // World module test: run with `node tests/world.test.mjs` from the tidebreak folder.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { CFG } from '../src/config.js';
 import { makeCtx, countObjects } from './stubs.mjs';
 import { createWorld } from '../src/world.js';
@@ -384,7 +385,8 @@ const facts = sceneFacts(ctx.scene);
 check('budget: at most 60 draw calls and 300k triangles, one shadow light, 2048 shadow map', () => {
   assert.ok(facts.drawCalls <= 60, `draw calls: ${facts.drawCalls}`);
   assert.ok(facts.tris <= 300000, `triangles: ${facts.tris}`);
-  assert.ok(facts.casters <= 20 && facts.casterTris <= 150000, `shadow pass: ${facts.casters} casters, ${facts.casterTris} triangles`);
+  // Version 4: trees and boulders are split by quarter of the island so the shadow box draws only the quarters it touches.
+  assert.ok(facts.casters <= 32 && facts.casterTris <= 150000, `shadow pass: ${facts.casters} casters, ${facts.casterTris} triangles`);
   assert.equal(facts.shadowLights, 1);
   assert.ok(facts.lights >= 2 && facts.lights <= 4, `lights: ${facts.lights}`);
   ctx.scene.traverse((o) => { if (o.isLight && o.castShadow) assert.equal(o.shadow.mapSize.x, 2048); });
@@ -423,12 +425,61 @@ check('the light keeps shaded faces readable from dusk to blue hour', () => {
   fresh.world.dispose();
 });
 
+/**
+ * Everything gameplay reads from the world, reduced to one hash. Numbers are rounded to 1e-6 so the last bit of a
+ * sine on another machine cannot change it; anything larger does.
+ */
+function gameplayChecksum(w) {
+  const r6 = (v) => (typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v);
+  const parts = [];
+  const push = (label, value) => parts.push(label + ':' + JSON.stringify(value, (k, v) => r6(v)));
+  const seaAt = {}, decks = {};
+  for (const t01 of [0, 0.5, 1]) {
+    w.update(0, t01);
+    seaAt[t01] = w.seaLevel;
+    decks[t01] = [[0, 114], [0, 131], [0, 123], [0, 80], [0, 60], [2, 100], [-5.5, 130], [5.9, 136.5]].map(([x, z]) => r6(w.heightAt(x, z)));
+  }
+  w.update(0, 0);
+  const heights = [];
+  for (let x = -150; x <= 150; x += 2.5) for (let z = -150; z <= 150; z += 2.5) heights.push(r6(w.heightAt(x, z)));
+  for (let i = 0; i < 4000; i++) heights.push(r6(w.heightAt(Math.sin(i * 12.9898) * 140, Math.cos(i * 78.233) * 140)));
+  push('heights', heights);
+  push('obstacles', w.obstacles); push('spawn', w.spawn); push('extraction', w.extraction);
+  push('lootSpots', w.lootSpots); push('patrolRoutes', w.patrolRoutes); push('habitats', w.habitats);
+  push('sea', seaAt); push('decks', decks); push('peak', w.peak); push('routesUp', w.routesUp);
+  const sight = [];
+  const pts = [...w.lootSpots, ...w.patrolRoutes.map((route) => route[0]), w.spawn, w.extraction, w.peak, ...w.habitats.meadow];
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j += 3) {
+    const a = pts[i], b = pts[j];
+    sight.push(w.lineOfSight(a.x, w.heightAt(a.x, a.z) + 1.6, a.z, b.x, w.heightAt(b.x, b.z) + 1.6, b.z) ? 1 : 0);
+  }
+  for (let i = 0; i < 400; i++) {
+    const ax = Math.sin(i * 3.7) * 110, az = Math.cos(i * 5.3) * 110, bx = Math.sin(i * 9.1 + 1) * 110, bz = Math.cos(i * 2.9 + 2) * 110;
+    sight.push(w.lineOfSight(ax, w.heightAt(ax, az) + 1.2, az, bx, w.heightAt(bx, bz) + 2.2, bz) ? 1 : 0);
+  }
+  push('sight', sight.join(''));
+  return { hash: createHash('sha256').update(parts.join('\n')).digest('hex'), sightClear: sight.filter(Boolean).length, sightTotal: sight.length };
+}
+
+// Pinned before the version 4 rendering pass: the look may change, nothing gameplay reads may.
+const GAMEPLAY_CHECKSUM_SEED_7 = '273429ea23c0b850f1fc05a9513811fdda122cc04c1d906101ae0da229bfafd4';
+
+check('version 4: everything gameplay reads for seed 7 matches the pinned checksum', () => {
+  const fresh = build(7), sum = gameplayChecksum(fresh.world);
+  assert.ok(sum.sightClear > 50 && sum.sightTotal - sum.sightClear > 50, `line of sight queries are a real mix (${sum.sightClear} clear of ${sum.sightTotal})`);
+  assert.equal(sum.hash, GAMEPLAY_CHECKSUM_SEED_7, 'heightAt, obstacles, spawn, extraction, loot, routes, habitats, sea, peak, routesUp or lineOfSight changed');
+  assert.equal(gameplayChecksum(build(7).world).hash, sum.hash, 'the same seed builds the same island');
+  fresh.world.dispose();
+});
+
 check('dispose leaves the scene empty, and a rebuild after it is complete', () => {
   world.dispose();
   assert.equal(countObjects(ctx.scene), 0);
   assert.equal(ctx.scene.fog, null);
   assert.equal(ctx.scene.background, null);
-  const again = build(7), f = sceneFacts(again.ctx.scene);
+  const again = build(7);
+  again.world.update(0, 1);                         // the same tide as the first build by now: the near grass depends on it
+  const f = sceneFacts(again.ctx.scene);
   assert.equal(f.drawCalls, facts.drawCalls, 'same draw calls on a rebuild');
   assert.equal(f.tris, facts.tris, 'same triangles on a rebuild');
   assert.equal(f.textures, facts.textures, 'shared textures survive a dispose');

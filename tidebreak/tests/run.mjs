@@ -242,5 +242,88 @@ check('the same seed builds the same island', () => {
   a.dispose(); b.dispose();
 });
 
+// Version 4: the buggy and the boat, driven through the whole run loop.
+const pressF = (run, input) => { input.enterPressed = true; run.step(DT); input.enterPressed = false; };
+const beside = (run, v) => place(run, v.position.x + 1.2, v.position.z + 1.2);
+
+check('the buggy can be entered, driven more than 30 m in 5 seconds, and left', () => {
+  const input = stubInput();
+  const run = make('easy', input);
+  const car = run.vehicles.list.find((v) => v.kind === 'car');
+  assert.ok(car, 'no buggy on the island');
+  beside(run, car);
+  run.step(DT);
+  assert.match(String(run.view(false).prompt && run.view(false).prompt.text), /Press F: Drive the buggy/);
+  pressF(run, input);
+  assert.equal(run.player.driving, car, 'F did not put the player in the buggy');
+  assert.equal(run.view(false).driving, 'car');
+  const x0 = car.position.x, z0 = car.position.z, mag = run.weapon.mag;
+  input.move.z = 1; input.fire = true; input.firePressed = true; input.interact = true;
+  for (let i = 0; i < 5 * 60 && !run.outcome; i += 1) run.step(DT);
+  input.move.z = 0; input.fire = false; input.firePressed = false; input.interact = false;
+  const moved = Math.hypot(car.position.x - x0, car.position.z - z0);
+  assert.ok(moved > 30, `the buggy only moved ${moved.toFixed(1)} m`);
+  assert.equal(run.weapon.mag, mag, 'the pistol fired from the driving seat');
+  assert.equal(run.loot.carried.count, 0, 'loot was picked up from the driving seat');
+  assert.ok(Math.hypot(run.player.position.x - car.position.x, run.player.position.z - car.position.z) < 3, 'the driver left the buggy behind');
+  for (let i = 0; i < 120; i += 1) { input.jump = true; run.step(DT); }
+  input.jump = false;
+  pressF(run, input);
+  assert.equal(run.player.driving, null, 'F did not let the player out');
+  run.dispose();
+});
+
+check('a buggy driven into deep water stalls, and the driver can still get out', () => {
+  const input = stubInput();
+  const run = make('easy', input);
+  const car = run.vehicles.list.find((v) => v.kind === 'car');
+  beside(run, car);
+  run.step(DT);
+  pressF(run, input);
+  assert.equal(run.player.driving, car);
+  let stalled = false;
+  run.bus.on('vehicle-stall', (e) => { if (e.kind === 'car') stalled = true; });
+  // Out to sea from the dock side of the island.
+  car.yaw = Math.atan2(-(0 - car.position.x), -(400 - car.position.z));
+  input.move.z = 1;
+  for (let i = 0; i < 20 * 60 && !stalled && !run.outcome; i += 1) run.step(DT);
+  input.move.z = 0;
+  assert.ok(stalled && car.stalled, 'the buggy never stalled in the sea');
+  pressF(run, input);
+  assert.equal(run.player.driving, null, 'the driver was trapped in the stalled buggy');
+  run.dispose();
+});
+
+check('the boat stays put on land and moves on water', () => {
+  const input = stubInput();
+  const run = make('easy', input);
+  const boat = run.vehicles.list.find((v) => v.kind === 'boat');
+  assert.ok(boat, 'no boat on the island');
+  beside(run, boat);
+  run.step(DT);
+  pressF(run, input);
+  assert.equal(run.player.driving, boat, 'F did not put the player in the boat');
+  const x0 = boat.position.x, z0 = boat.position.z;
+  input.move.z = 1;
+  for (let i = 0; i < 4 * 60 && !run.outcome; i += 1) run.step(DT);
+  const sailed = Math.hypot(boat.position.x - x0, boat.position.z - z0);
+  assert.ok(sailed > 10, `the boat only moved ${sailed.toFixed(1)} m on open water`);
+  // Lift it onto the middle of the island: it must not move there.
+  boat.position.set(0, run.world.heightAt(0, 0), 0); boat.speed = 0;
+  for (let i = 0; i < 2 * 60 && !run.outcome; i += 1) run.step(DT);
+  input.move.z = 0;
+  assert.ok(Math.hypot(boat.position.x, boat.position.z) < 0.5, 'the boat drove across dry land');
+  run.dispose();
+});
+
+check('with nobody driving, vehicles change nothing for sentries or loot', () => {
+  const a = make('normal'), b = make('normal');
+  for (let i = 0; i < 20 * 60; i += 1) { a.step(DT); b.step(DT); }
+  assert.equal(a.player.driving, null);
+  assert.deepEqual(a.enemies.list.map((s) => [s.position.x, s.position.z, s.state]), b.enemies.list.map((s) => [s.position.x, s.position.z, s.state]));
+  assert.equal(a.loot.remaining, a.loot.total.count);
+  a.dispose(); b.dispose();
+});
+
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');
 process.exit(failed ? 1 : 0);

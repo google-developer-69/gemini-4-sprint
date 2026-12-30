@@ -8,6 +8,7 @@ import { createUI } from './ui.js';
 import { createAudio } from './audio.js';
 import { createCharacter } from './character.js';
 import { createRadio } from './radio.js';
+import { createPost } from './post.js';
 
 const KEY = { best: 'tidebreak.best', look: 'tidebreak.look', settings: 'tidebreak.settings', difficulty: 'tidebreak.difficulty' };
 const store = {
@@ -19,8 +20,7 @@ const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-// The world's light levels are tuned for no tone mapping.
-renderer.toneMapping = THREE.NoToneMapping;
+// Tone mapping is set by post.js (a curve that leaves ordinary colours as they are).
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -28,6 +28,8 @@ const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 900);
 const input = createInput(canvas);
 const ui = createUI(document.getElementById('ui'));
 const audio = createAudio();
+// Owns tone mapping and the screen passes; 'low' is a plain render.
+const post = createPost({ renderer, scene, camera, quality: 'high' });
 const radio = createRadio();
 
 // The Gemini radio operator's debrief sits in the result panel, above the buttons.
@@ -92,6 +94,7 @@ function applySettings() {
   const cap = { low: 0.75, medium: 1.25, high: 1.75 }[settings.quality];
   renderer.setPixelRatio(settings.quality === 'low' ? Math.min(dpr, 1) * cap : Math.min(dpr, cap));
   // Low quality drops the shadow pass, the single most expensive thing on integrated graphics.
+  post.setQuality(settings.quality);
   const shadows = settings.quality !== 'low';
   scene.traverse((o) => { if (o.isDirectionalLight && o.shadow && o.shadow.mapSize.x >= 1024) o.castShadow = shadows; });
   if (state !== 'customize' && state !== 'playing' && state !== 'paused') { camera.fov = settings.fov; camera.updateProjectionMatrix(); }
@@ -124,6 +127,9 @@ function wire(bus) {
   bus.on('dry', () => audio.play('dry'));
   bus.on('reload-start', () => audio.play('reloadStart'));
   bus.on('reload-done', () => audio.play('reloadDone'));
+  bus.on('vehicle-enter', (e) => { audio.play('ui'); ui.toast(e.kind === 'car' ? 'Driving the buggy: fast, but loud' : 'In the boat'); });
+  bus.on('vehicle-stall', (e) => { if (live()) ui.toast(e.kind === 'car' ? 'The buggy is flooded and will not start' : 'The boat has stalled'); });
+  bus.on('vehicle-ram', (e) => { ui.flash('hurt'); ui.toast(e.killed ? 'Sentry run down' : 'Sentry rammed'); });
   bus.on('ammo-pickup', (e) => { audio.play('ammo'); ui.toast(`+${e.rounds} rounds`); });
   bus.on('med-pickup', (e) => { ui.toast(`Medkit +${e.hp} health`); });
   bus.on('open-start', () => audio.play('open'));
@@ -354,6 +360,7 @@ function backdrop(dt) {
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
+  post.setSize(w, h, renderer.getPixelRatio());
   camera.aspect = w / Math.max(1, h);
   camera.updateProjectionMatrix();
   if (state === 'customize' && preview) frameCustomize();
@@ -401,7 +408,7 @@ function frame(now) {
     audio.setAmbient({ alert: 0, tide: run.t01, swimming: false, running: true });
   }
 
-  renderer.render(scene, camera);
+  post.render(dt);
   input.endFrame();
   requestAnimationFrame(frame);
 }
@@ -416,6 +423,6 @@ window.__tidebreak = {
   booted: true,
   get state() { return state; }, get run() { return run; }, get look() { return look; },
   get settings() { return settings; }, get difficulty() { return difficulty; }, get preview() { return preview; },
-  input, renderer, camera, scene, startRun, pause, resume
+  input, renderer, camera, scene, post, startRun, pause, resume
 };
 requestAnimationFrame((now) => { last = now; requestAnimationFrame(frame); });

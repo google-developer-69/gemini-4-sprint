@@ -91,6 +91,7 @@ export const LOOKS = {
     { id: 'bob', label: 'Bob' },
     { id: 'long', label: 'Long' },
     { id: 'ponytail', label: 'Ponytail' },
+    { id: 'high-ponytail', label: 'High ponytail' },   // tied high on the crown, swept fringe, loose strands
     { id: 'bun', label: 'Top bun' },
     { id: 'mohawk', label: 'Mohawk' },
     { id: 'bald', label: 'Bald' }
@@ -109,7 +110,8 @@ export const LOOKS = {
     { id: 'diver', label: 'Diver' },         // fitted wetsuit with panel lines
     { id: 'street', label: 'Street' },       // hoodie, joggers, trainers
     { id: 'tactical', label: 'Tactical' },   // vest over long sleeves, combat trousers
-    { id: 'drifter', label: 'Drifter' }      // long open coat over tee and trousers
+    { id: 'drifter', label: 'Drifter' },     // long open coat over tee and trousers
+    { id: 'runner', label: 'Island runner' } // cropped polo, chest harness, belt pouches, shorts, wrist wraps, sandals
   ],
   outfitColor: [
     { id: 'ember', label: 'Ember', primary: 0xd9603b, secondary: 0x3b3a40 },
@@ -122,7 +124,7 @@ export const LOOKS = {
 };
 
 export const DEFAULT_LOOK = {
-  body: 'female', skin: 'honey', hair: 'ponytail', hairColor: 'black', outfit: 'explorer', outfitColor: 'ember'
+  body: 'female', skin: 'sand', hair: 'high-ponytail', hairColor: 'teal', outfit: 'runner', outfitColor: 'ember'
 };
 
 /** Returns a complete, valid look: unknown or missing ids fall back to DEFAULT_LOOK. */

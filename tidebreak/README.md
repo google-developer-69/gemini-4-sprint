@@ -69,6 +69,22 @@ character: body, skin, hair, outfit and colours.
 
 The island is the same for everyone on a given day. Add `?seed=123` to the address for a fixed one.
 
+## Buggy and boat
+
+An off-road buggy is parked near the dock and a motorboat is moored beside it. Press **F** next
+to either to get in, and **F** again to get out. W and S are throttle and reverse, A and D steer,
+Space is the handbrake, and the mouse still looks around.
+
+- The buggy is fast and loud: sentries hear it from a long way off. It can ram sentries, it
+  cannot climb steep ground, and it stalls for good once the tide reaches it.
+- The boat only moves on water and stops when it runs aground.
+- You cannot shoot, open crates or stash loot from a driver's seat.
+
+## Graphics quality
+
+High adds ambient occlusion and bloom to tone mapping and anti-aliasing. Medium keeps tone
+mapping and anti-aliasing. Low is a plain render with no shadows, for slower machines.
+
 ## Gemini radio operator
 
 The boat has a radio operator written by Gemini. Before a run it gives one line of advice for

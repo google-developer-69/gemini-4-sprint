@@ -1079,7 +1079,9 @@ export function createUI(rootElement) {
     setClass('promptHide', prompt, 'tb-hide', !showPrompt);
     if (showPrompt) {
       let txt = p ? String(p.text == null ? '' : p.text) : 'Extracting';
-      if (touch) txt = txt.replace(/^(Hold|Press|Tap)\s+E\b/i, '$1');
+      const keyMatch = /^(?:Hold|Press|Tap)\s+([A-Z])\b/.exec(txt);
+      setText('promptKey', ringKey, keyMatch ? keyMatch[1] : 'E'); // vehicles use F
+      if (touch) txt = txt.replace(/^(Hold|Press|Tap)\s+[A-Z]\b/, '$1');
       const prog = Math.round(clamp(Math.max(p ? Number(p.progress) || 0 : 0, ex), 0, 1) * 100);
       setText('promptText', promptText, txt);
       setProp('promptProg', ring, '--p', (prog / 100).toFixed(2));

@@ -17,7 +17,7 @@ const KEY_SPRINT = ['ShiftLeft', 'ShiftRight'];
 const KEY_CROUCH = ['KeyC']; // not Ctrl: Ctrl+W closes the tab mid-run
 const GAME_KEYS = new Set([
   ...KEY_FORWARD, ...KEY_BACK, ...KEY_LEFT, ...KEY_RIGHT, ...KEY_SPRINT, ...KEY_CROUCH,
-  'Space', 'KeyE', 'KeyQ', 'KeyP', 'KeyM', 'KeyR'
+  'Space', 'KeyE', 'KeyQ', 'KeyP', 'KeyM', 'KeyR', 'KeyF'
 ]);
 const SENS_MIN = 0.05, SENS_MAX = 5;
 
@@ -32,7 +32,8 @@ const BUTTONS = [
   { id: 'emp', label: 'EMP', right: 16, bottom: 176 },
   { id: 'reload', label: 'RELOAD', right: 92, bottom: 176, size: 60 },
   { id: 'fire', label: 'FIRE', right: 164, bottom: 56, size: 84 },
-  { id: 'aim', label: 'AIM', right: 164, bottom: 152, size: 60 }
+  { id: 'aim', label: 'AIM', right: 164, bottom: 152, size: 60 },
+  { id: 'enter', label: 'DRIVE', right: 16, bottom: 252, size: 60 }
 ];
 
 export function createInput(domElement) {
@@ -53,6 +54,7 @@ export function createInput(domElement) {
     expectUnlock: false, lastPause: -1e9,
     mouseFire: false, touchFire: false, firePress: false, reload: false,
     mouseAim: false, aimLatch: false, touchAim: false,
+    enterPress: false, touchEnter: false, touchJump: false,
     sensitivity: 1, invertY: false, aimToggle: false
   };
   const addLook = (dx, dy) => {
@@ -164,7 +166,8 @@ export function createInput(domElement) {
       if (t && state.lookId === null) { state.lookId = t.identifier; state.lookX = t.clientX; state.lookY = t.clientY; }
     } else if (id === 'aim') { state.touchAim = !state.touchAim; paintButton('aim', state.touchAim); }
     else if (id === 'reload') { state.reload = true; paintButton('reload', true); }
-    else if (id === 'jump') { state.jump = true; paintButton('jump', true); }
+    else if (id === 'jump') { state.jump = true; state.touchJump = true; paintButton('jump', true); }
+    else if (id === 'enter') { state.enterPress = true; state.touchEnter = true; paintButton('enter', true); }
     else if (id === 'emp') { state.emp = true; paintButton('emp', true); }
     else if (id === 'interact') { state.touchInteract = true; paintButton('interact', true); }
     else if (id === 'sprint') { state.touchSprint = !state.touchSprint; paintButton('sprint', state.touchSprint); }
@@ -178,7 +181,9 @@ export function createInput(domElement) {
   function buttonUp(id) {
     if (id === 'interact') { state.touchInteract = false; paintButton('interact', false); }
     else if (id === 'fire') { state.touchFire = false; paintButton('fire', false); }
-    else if (id === 'jump' || id === 'emp' || id === 'reload') paintButton(id, false);
+    else if (id === 'jump') { state.touchJump = false; paintButton('jump', false); }
+    else if (id === 'enter') { state.touchEnter = false; paintButton('enter', false); }
+    else if (id === 'emp' || id === 'reload') paintButton(id, false);
   }
 
   function releaseStick() {
@@ -265,6 +270,7 @@ export function createInput(domElement) {
     else if (code === 'KeyP') pressPause();
     else if (code === 'KeyM') state.mute = true;
     else if (code === 'KeyR') state.reload = true;
+    else if (code === 'KeyF') state.enterPress = true;
   }
 
   function onKeyUp(e) {
@@ -318,6 +324,8 @@ export function createInput(domElement) {
     state.lookId = null;
     state.touchInteract = false; paintButton('interact', false);
     state.touchCrouch = false; paintButton('crouch', false);
+    state.touchJump = false; paintButton('jump', false);
+    state.touchEnter = false; state.enterPress = false; paintButton('enter', false);
     releaseTriggers();
     releaseStick();
   }
@@ -368,6 +376,11 @@ export function createInput(domElement) {
     get crouch() { return state.enabled && (anyDown(KEY_CROUCH) || state.touchCrouch); },
     get interact() { return state.enabled && (keys.has('KeyE') || state.touchInteract); },
     get jumpPressed() { return state.enabled && state.jump; },
+    /** Held: Space or the touch JUMP button (the handbrake while driving). */
+    get jump() { return state.enabled && (keys.has('Space') || state.touchJump); },
+    /** Enter or leave a vehicle: F or the touch DRIVE button. `enterPressed` is true for one frame. */
+    get enter() { return state.enabled && (keys.has('KeyF') || state.touchEnter); },
+    get enterPressed() { return state.enabled && state.enterPress; },
     get empPressed() { return state.enabled && state.emp; },
     get pausePressed() { return state.enabled && state.pause; },
     get mutePressed() { return state.enabled && state.mute; },
@@ -403,7 +416,7 @@ export function createInput(domElement) {
     endFrame() {
       state.lookDX = 0; state.lookDY = 0;
       state.jump = false; state.emp = false; state.pause = false; state.mute = false;
-      state.firePress = false; state.reload = false;
+      state.firePress = false; state.reload = false; state.enterPress = false;
     },
     setEnabled(flag) {
       const enabled = !!flag;
