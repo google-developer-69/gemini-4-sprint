@@ -220,3 +220,37 @@ export function normaliseSettings(settings) {
   }
   return out;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Version 4: the buggy and the motorboat.
+
+export const VEHICLES = {
+  CAR: {
+    MAX_SPEED: 19,          // m/s forward on flat ground
+    REVERSE_SPEED: 6,
+    ACCEL: 11,              // m/s^2
+    BRAKE: 24,
+    DRAG: 2.2,              // coasting slowdown, m/s^2
+    TURN_RATE: 1.9,         // rad/s at full lock and moderate speed
+    MAX_SLOPE: 0.75,        // ground steeper than this (rise over run) cannot be climbed
+    STALL_DEPTH: 0.7,       // water deeper than this kills the engine for the rest of the run
+    ENTER_RADIUS: 3.2,
+    RADIUS: 1.5,            // collision circle
+    NOISE: 1.0,             // sentries hear it like a sprint, from further away
+    RAM_SPEED: 8,
+    RAM_DAMAGE: 120,
+    CAMERA_DISTANCE: 8.5
+  },
+  BOAT: {
+    MAX_SPEED: 14,
+    REVERSE_SPEED: 4,
+    ACCEL: 6,
+    DRAG: 1.6,
+    TURN_RATE: 1.3,
+    MIN_DEPTH: 0.5,         // needs at least this much water under it to move
+    ENTER_RADIUS: 4,
+    RADIUS: 1.8,
+    NOISE: 0.6,
+    CAMERA_DISTANCE: 10
+  }
+};

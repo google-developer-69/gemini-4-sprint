@@ -430,3 +430,121 @@ with no reserve), `reload-start`, `reload-done`.
 Difficulty and settings storage, applying settings (field of view, volume, quality, cones,
 sensitivity), run.js orchestration, score: `(stashed value + kills * 50) * scoreMult`, where a run
 that ends without extracting keeps `difficulty.missedBoatKeeps` of the stashed value.
+
+---
+
+# Version 4: reference character, drivable car and boat, more realistic rendering
+
+Everything above still holds unless a line here changes it. Owners touch only their own files.
+Nobody commits, pushes or deploys; the coordinator merges, play-tests and ships.
+
+Honest target: a browser game drawn with three.js and procedural geometry. "More realistic" means
+smoother shapes, physically based materials, better light, water and sky. It does not mean
+photoreal, and nobody should claim it does.
+
+## Frame order, version 4 (run.js)
+
+`world.update` → `vehicles.update(dt, player, input, t01)` → `player.update` → `weapon.update`
+(skipped while driving) → `enemies.update` → `loot.update` (no interaction while driving) →
+`animals.update`.
+
+## vehicles.js (new), player.js, input.js — owner: VEHICLES
+
+Tests: `tests/vehicles.test.mjs` (new) and `tests/player.test.mjs`. Headless rule applies.
+Constants live in `VEHICLES` in config.js (coordinator-owned; ask in your report for changes, or
+tune and list every value you changed).
+
+`createVehicles({ scene, world, rng, bus, difficulty, enemies })` returns:
+
+| Member | Meaning |
+|---|---|
+| `list` | `[{ id, kind: 'car' \| 'boat', position: Vector3, yaw, speed, occupied, stalled }]` |
+| `driving` | the vehicle the player is in, or `null` |
+| `prompt` | `null` or `{ text, progress }` in the loot prompt's shape: `Press F: Drive the buggy`, `Press F: Take the boat`, `Press F: Get out` |
+| `update(dt, player, input, t01)` | steps every vehicle; handles enter and exit |
+| `dispose()` | removes everything it added |
+
+- One off-road buggy (kind `car`) parked on dry ground near the dock, facing inland. One small
+  motorboat (kind `boat`) moored beside the dock, a few metres from the extraction spot but not
+  on it. Both placed deterministically from the world, same seed same places.
+- Enter and exit with `input.enterPressed` (new edge flag in input.js: key F, cleared in
+  `endFrame`; add `input.enter` held state too). Only when on foot, alive, within
+  `ENTER_RADIUS`, and not swimming deep for the car. Exit puts the player on the nearest clear
+  spot beside the vehicle (shallow water or land for the boat).
+- Driving uses `input.move` (y = throttle/reverse, x = steer) and jump as handbrake. Mouse look
+  still orbits the camera. Car: follows `world.heightAt`, pitches and rolls with the ground,
+  slows on steep slopes, is stopped by `world.obstacles`, and stalls for good once water at its
+  position is deeper than `CAR.STALL_DEPTH` (the tide can take it). Boat: floats on
+  `world.seaLevel`, bobs, only moves where water is at least `BOAT.MIN_DEPTH` deep, and beaches
+  (stops) otherwise.
+- Ramming: the car hitting a sentry at or above `CAR.RAM_SPEED` calls
+  `enemies.hit(sentry, CAR.RAM_DAMAGE, fromX, fromZ, {})` (read enemies.js for the exact
+  signature and use it as is) and loses most of its speed.
+- While driving, vehicles.js calls `player.mount(vehicle)`; on exit `player.dismount(x, z)`.
+  player.js then: skips its own locomotion, keeps `player.position` at the seat, sets
+  `player.driving = vehicle` (else `null`), sets `player.noise` from the vehicle (car loud,
+  boat medium), sets `pose.seated = 1` (the CHARACTER owner draws the seated pose), pulls the
+  chase camera back to `CAMERA_DISTANCE` for that kind, and still takes damage normally. Dying
+  while driving ends the run as usual. `player.swimming` and `waterDepth` are 0 in the boat.
+- Events: `vehicle-enter { kind }`, `vehicle-exit { kind }`, `vehicle-crash { kind, speed }`,
+  `vehicle-stall { kind }`, `vehicle-ram { speed }`.
+- Look: built from primitives with MeshStandardMaterial, to the Version 2 look rules. Buggy: roll
+  cage, four wheels that spin and steer, headlights. Boat: hull, outboard motor, a wake when
+  moving. Under 12 draw calls and 15k triangles each.
+- The merge test will check: enter, drive 5 seconds forward and the car has moved more than
+  30 m; a car driven into deep water stalls and the player can get out; the boat does not move
+  on land; no sentry or loot behaviour changes when nobody drives.
+
+## character.js — owner: CHARACTER
+
+Tests: `tests/character.test.mjs`. May also edit the `LOOKS` and `DEFAULT_LOOK` block in
+config.js, nothing else there.
+
+- Reference picture (read it): the default character should match it as closely as this style
+  allows. Young woman; long, thick teal hair in a high ponytail with a side-swept fringe and
+  loose strands by the face; orange short-sleeved cropped polo with a collar; dark chest harness
+  straps; a large olive canvas backpack with flap, side pockets and buckles; belt with pouches;
+  black shorts; wrist wraps or fingerless gloves; sandals.
+- Add hair `high-ponytail` ("High ponytail") and outfit `runner` ("Island runner"); make
+  `DEFAULT_LOOK` = female, a skin tone matching the picture, `high-ponytail`, `teal`, `runner`,
+  `ember`. Every existing option must keep working, for both body types.
+- Raise fidelity across all looks: smoother limbs and torso (no visible facets at 2 m), shaped
+  hands with fingers, a face with eyes, brows, lashes, nose and lips, hair with volume and
+  strand groups that sway, physically based materials with roughness variation. Small
+  procedural textures are fine if built as `THREE.DataTexture` (no canvas, no DOM).
+- New pose input `pose.seated` (0..1): sitting, knees bent, hands forward on a wheel or tiller.
+  Blend it like the other poses. The existing pose and rig interface must not change.
+- Budget: at most 70k triangles and 40 draw calls for the whole character.
+
+## world.js, post.js (new), vendor/addons/ (new) — owner: WORLD
+
+Tests: `tests/world.test.mjs`. world.js keeps the headless rule; post.js is browser-only and is
+imported only by main.js.
+
+- For a given seed, everything gameplay reads must stay exactly as it is now: `heightAt`,
+  `obstacles`, `spawn`, `extraction`, `lootSpots`, `patrolRoutes`, `habitats`, `seaLevel`,
+  `peak`, `routesUp`, `lineOfSight`. Add a test that pins a checksum of these for seed 7,
+  computed before you change anything.
+- Visuals to improve: sky with a real sun and atmosphere gradient; sea with animated normals,
+  fresnel, depth colour and shoreline foam (there is a pale mist-like band at the shoreline
+  today; remove it); terrain with blended sand, grass and rock and fine detail; denser grass and
+  better trunks and foliage; softer, better-placed shadows. Lights stay owned by world.js.
+- `createPost({ renderer, scene, camera, quality })` in post.js returns
+  `{ render(dt), setSize(width, height, pixelRatio), setQuality(q), dispose() }`. `high`:
+  ambient occlusion, subtle bloom, tone mapping and colour grade, anti-aliasing. `medium`:
+  tone mapping, grade and anti-aliasing only. `low`: plain `renderer.render`, no composer. The
+  interface (DOM) must look the same as today. Copy the add-on files you need from
+  `node_modules/three/examples/jsm` into `vendor/addons/` (they import `three` through the
+  import map) and keep their licence.
+- If tone mapping changes how bright things read, retune the world's lights so the picture is
+  not darker or washed out compared with today on any quality level.
+- Budget on `high` at 1280x720: at most 450k triangles and 220 draw calls in view. `low` must
+  cost no more than it does today.
+- This owner alone may use the browser tools to look at its work: serve with
+  `python server.py 8795` from the tidebreak folder and open
+  `http://127.0.0.1:8795/?nolock=1&seed=7`. Other owners must not open a browser.
+
+## Coordinator (version 4)
+
+config.js `VEHICLES`, run.js wiring, prompts, toasts and sounds for vehicle events, the post.js
+hookup in main.js, the merge test, README, the browser pass and the deploy.
